@@ -1,0 +1,64 @@
+[project]
+name = "devora-cli"
+version = "0.3.0"
+description = "Project-aware spec-driven development workflows for coding agents."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "cheney369" },
+]
+keywords = [
+    "ai-agents",
+    "coding-agents",
+    "developer-tools",
+    "requirements",
+    "workflow",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+]
+dependencies = [
+    "typer>=0.16.0",
+    "rich>=13.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/cheney369/Devora"
+Repository = "https://github.com/cheney369/Devora"
+Issues = "https://github.com/cheney369/Devora/issues"
+Changelog = "https://github.com/cheney369/Devora/blob/main/CHANGELOG.md"
+
+[project.scripts]
+devora = "devora_cli.cli:app"
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/devora_cli"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"templates" = "devora_cli/core_pack/templates"
+"scripts" = "devora_cli/core_pack/scripts"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-q", "--strict-markers"]
