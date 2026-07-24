@@ -27,6 +27,9 @@ jobs:
           python -m build
           python -m twine check dist/*
 
+      - name: Smoke-test the built wheel
+        run: python scripts/ci/wheel_smoke.py
+
       - name: Verify release tag matches package version
         run: |
           python - <<'PY'

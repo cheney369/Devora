@@ -14,7 +14,7 @@ Use non-empty input as a task filter or additional implementation constraint.
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/check-prerequisites.sh --json --require-plan --require-tasks --require-test-cases`.
+1. Run `__DEVORA_SCRIPT_CHECK_PREREQUISITES__ --json --require-plan --require-tasks --require-test-cases`.
 2. Read `summary.md`, `tasks.md`, `test-cases.md`, `plan.md`, `spec.md`, `intake.md`, all available design artifacts, the constitution, and project context.
 3. If `analysis.md` exists, read it before changing code. Accept `Artifact Readiness` or the legacy `Result` field. Stop when readiness is `NOT_READY` or it contains any `OPEN`, `AWAITING_USER`, or `EXTERNAL_BLOCKED` finding. Recommend `__DEVORA_COMMAND_RESOLVE__` instead. A `PARTIAL` or `UNKNOWN` execution environment is not automatically an artifact blocker; preflight it explicitly.
 4. Before source changes, perform an execution preflight for required commands, services, credentials, test data, browsers, containers, and network downloads. Record what is `VERIFIED`, `AVAILABLE_BUT_UNVERIFIED`, or `MISSING`; do not confuse correct command syntax with a usable environment.

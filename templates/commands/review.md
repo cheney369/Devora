@@ -14,7 +14,7 @@ Use non-empty input as review focus, evidence supplied by the user, or an explic
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/setup-review.sh --json` and read every returned artifact.
+1. Run `__DEVORA_SCRIPT_SETUP_REVIEW__ --json` and read every returned artifact.
 2. Read the intake sources, specification, plan, test cases, tasks, analysis, summary, constitution, project context, design artifacts, and the complete implementation diff.
 3. Stop with `CHANGES_REQUIRED` when artifact analysis is not ready or required task dependencies are inconsistent. Do not treat a checked task as complete unless its implementation, validation, and dependency states satisfy the task rules.
 4. Independently review the implementation for:

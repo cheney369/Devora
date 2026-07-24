@@ -11,14 +11,20 @@ class Integration:
     key: str
     display_name: str
     command_root: Path
-    skills: bool
+    command_format: str
     invocation_pattern: str
+    filename_pattern: str = "devora-{command}.md"
+    include_frontmatter: bool = True
     openai_metadata: bool = False
 
     def command_path(self, command: str) -> Path:
-        if self.skills:
+        if self.command_format == "skill":
             return self.command_root / f"devora-{command}" / "SKILL.md"
-        return self.command_root / f"devora.{command}.md"
+        return self.command_root / self.filename_pattern.format(command=command)
+
+    @property
+    def skills(self) -> bool:
+        return self.command_format == "skill"
 
     def invocation(self, command: str) -> str:
         return self.invocation_pattern.format(command=command)
@@ -34,7 +40,7 @@ INTEGRATIONS: dict[str, Integration] = {
         key="codex",
         display_name="Codex",
         command_root=Path(".agents/skills"),
-        skills=True,
+        command_format="skill",
         invocation_pattern="$devora-{command}",
         openai_metadata=True,
     ),
@@ -42,15 +48,31 @@ INTEGRATIONS: dict[str, Integration] = {
         key="claude",
         display_name="Claude Code",
         command_root=Path(".claude/skills"),
-        skills=True,
+        command_format="skill",
         invocation_pattern="/devora-{command}",
+    ),
+    "opencode": Integration(
+        key="opencode",
+        display_name="OpenCode",
+        command_root=Path(".opencode/commands"),
+        command_format="command",
+        invocation_pattern="/devora-{command}",
+    ),
+    "cursor": Integration(
+        key="cursor",
+        display_name="Cursor",
+        command_root=Path(".cursor/commands"),
+        command_format="command",
+        invocation_pattern="/devora-{command}",
+        include_frontmatter=False,
     ),
     "generic": Integration(
         key="generic",
         display_name="Generic Markdown",
         command_root=Path(".devora/commands"),
-        skills=False,
+        command_format="command",
         invocation_pattern="/devora.{command}",
+        filename_pattern="devora.{command}.md",
     ),
 }
 

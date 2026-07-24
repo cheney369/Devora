@@ -14,7 +14,7 @@ Use non-empty input as an analysis focus. This command reviews workflow artifact
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/check-prerequisites.sh --json --require-plan --require-tasks --require-test-cases`.
+1. Run `__DEVORA_SCRIPT_CHECK_PREREQUISITES__ --json --require-plan --require-tasks --require-test-cases`.
 2. Read the returned `intake.md`, `spec.md`, `plan.md`, `test-cases.md`, `tasks.md`, `summary.md`, all available design artifacts, the constitution, and project context.
 3. Read `.devora/templates/analysis-template.md`.
 4. Check the real project when artifact claims, paths, commands, test isolation, contracts, or current behavior need verification.
