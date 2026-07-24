@@ -12,7 +12,7 @@ $ARGUMENTS
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/setup-tasks.sh --json`.
+1. Run `__DEVORA_SCRIPT_SETUP_TASKS__ --json`.
 2. Read the active `intake.md`, `spec.md`, `plan.md`, `test-cases.md`, and all design artifacts listed by the script.
 3. Read `.devora/memory/project-context.md` and `.devora/memory/constitution.md` when present.
 4. Write `tasks.md` using `.devora/templates/tasks-template.md`.

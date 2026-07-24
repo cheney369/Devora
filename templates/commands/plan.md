@@ -14,7 +14,7 @@ Use non-empty input as additional planning constraints.
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/setup-plan.sh --json` and read the returned `SPEC_FILE`, `INTAKE_FILE`, `PLAN_FILE`, `TEST_CASES_FILE`, `SUMMARY_FILE`, and `FEATURE_DIR`. When upgrading an older active feature, backfill newly created intake/summary/test-case templates from the existing specification and verified project evidence before planning.
+1. Run `__DEVORA_SCRIPT_SETUP_PLAN__ --json` and read the returned `SPEC_FILE`, `INTAKE_FILE`, `PLAN_FILE`, `TEST_CASES_FILE`, `SUMMARY_FILE`, and `FEATURE_DIR`. When upgrading an older active feature, backfill newly created intake/summary/test-case templates from the existing specification and verified project evidence before planning.
 2. Read:
    - the active `spec.md`;
    - `intake.md` and its source IDs;

@@ -22,6 +22,7 @@ devora init
     +-- installs shared files under .devora/
     +-- installs integration-specific agent commands
     +-- initializes the project constitution
+    +-- records separate core and integration ownership manifests
 
 coding agent invokes an installed command
     |
@@ -31,7 +32,9 @@ coding agent invokes an installed command
     +-- writes the next artifact or implements code
 ```
 
-The Python CLI runs during installation. The workflow itself runs inside the connected agent.
+The Python CLI runs during installation, upgrades, and integration lifecycle
+operations. Project-local Python scripts provide deterministic feature-path and
+artifact setup. The workflow reasoning itself runs inside the connected agent.
 
 ## Workflow
 
@@ -65,6 +68,22 @@ The pre-PR `review` stage independently inspects the implementation diff, rechec
 `specify` may consume documents, images, product designs, tickets, links, APIs, and conversation input through the connected agent's capabilities. `intake.md` records accessible and inaccessible sources, stable source IDs, conflicts, gaps, and traceability into requirements.
 
 Artifact language is configured as `auto`, `zh-CN`, or `en`. Each feature locks one language while preserving code identifiers, API names, exact contract strings, and source terminology.
+
+## Agent Integrations
+
+Devora adapts only the command-discovery layer:
+
+| Integration | Format | Project location |
+|-------------|--------|------------------|
+| Codex | Agent Skills | `.agents/skills/devora-*/SKILL.md` |
+| Claude Code | Agent Skills | `.claude/skills/devora-*/SKILL.md` |
+| OpenCode | Custom commands | `.opencode/commands/devora-*.md` |
+| Cursor | Custom commands | `.cursor/commands/devora-*.md` |
+| Generic | Markdown commands | `.devora/commands/devora.*.md` |
+
+All integrations receive the same workflow body and project-local script
+backend. Switching integrations does not recreate or discard shared memory or
+feature artifacts.
 
 ## Task and Readiness State
 
@@ -100,7 +119,9 @@ templates/
 ├── commands/          # instructions executed by coding agents
 └── *-template.md      # project and feature artifacts
 
-scripts/bash/          # deterministic path/state setup only
+scripts/python/        # default cross-platform path/state setup
+scripts/bash/          # compatibility backend
+scripts/ci/            # built-wheel smoke validation
 tests/                 # CLI, installer, safety, and workflow-chain tests
 ```
 
@@ -121,6 +142,10 @@ tests/                 # CLI, installer, safety, and workflow-chain tests
 
 - All destinations must remain inside the target project.
 - Installation refuses symlinked destination paths.
+- Managed files that still match their recorded hashes upgrade automatically.
+- Obsolete, unmodified managed files are removed during upgrade.
 - Modified managed files are preserved unless `--force` is explicit.
 - The project constitution is created once and is never overwritten by later initialization.
-- Each integration writes a hash manifest under `.devora/integrations/`.
+- Core files and integration files have separate hash manifests.
+- Manifest entries reject absolute paths, parent traversal, backslashes, invalid
+  hashes, and symlinked destinations before file mutation.

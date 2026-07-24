@@ -12,7 +12,7 @@ $ARGUMENTS
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/check-prerequisites.sh --json` and read the returned `SPEC_FILE`.
+1. Run `__DEVORA_SCRIPT_CHECK_PREREQUISITES__ --json` and read the returned `SPEC_FILE`.
 2. Read `intake.md`, `summary.md`, `.devora/memory/constitution.md`, and `.devora/memory/project-context.md` when they exist. Preserve the feature's locked artifact language.
 3. Inspect real project files when an answer is discoverable from the workspace. Do not ask the user to supply discoverable technical facts.
 4. Identify only ambiguities whose answers materially affect scope, behavior, security, data, compatibility, or cross-project responsibility.

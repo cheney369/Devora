@@ -14,7 +14,7 @@ Use non-empty input as resolution guidance or as answers to previously asked dec
 
 ## Procedure
 
-1. Run `.devora/scripts/bash/check-prerequisites.sh --json --require-plan --require-tasks --require-analysis --require-test-cases`.
+1. Run `__DEVORA_SCRIPT_CHECK_PREREQUISITES__ --json --require-plan --require-tasks --require-analysis --require-test-cases`.
 2. Read `analysis.md`, `intake.md`, `spec.md`, `plan.md`, `test-cases.md`, `tasks.md`, `summary.md`, all design artifacts, the constitution, and project context.
 3. Verify each open finding against the current artifacts and project evidence. Mark already-correct or stale findings `RESOLVED` with a short explanation.
 4. Resolve every `AUTO_FIX` finding without asking the user:

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Make project-local Python workflow scripts the default backend while retaining Bash compatibility.
+- Add script invocation placeholders so agent commands no longer hard-code a backend path.
+- Add separate core and integration manifests with safe upgrade, stale-file cleanup, and modified-file preservation.
+- Add `devora integration list`, `upgrade`, `use`, and `uninstall` lifecycle commands.
+- Add native OpenCode and Cursor command integrations.
+- Harden frontmatter parsing, YAML string generation, manifest path validation, and corrupt-state errors.
+- Test Python/Bash output compatibility, integration switching, manifest security, and Unicode/space paths.
+- Expand CI to Python 3.11 and 3.14 on Ubuntu, macOS, and Windows.
+- Add a clean-environment wheel installation and workflow smoke test.
+- Add complete English and Simplified Chinese README documentation, language switching, and a shared project banner.
+
 ## 0.3.0
 
 - Accept multi-source requirement packages and create traceable `intake.md` records.

@@ -31,7 +31,7 @@ Do not write the specification from a short prompt alone when richer materials a
 7. Run:
 
    ```bash
-   .devora/scripts/bash/create-new-feature.sh --json --short-name "<short-name>" --language "<zh-CN-or-en>"
+   __DEVORA_SCRIPT_CREATE_FEATURE__ --json --short-name "<short-name>" --language "<zh-CN-or-en>"
    ```
 
    Use the returned `SPEC_FILE`, `INTAKE_FILE`, `SUMMARY_FILE`, and `FEATURE_DIR` for this invocation.
