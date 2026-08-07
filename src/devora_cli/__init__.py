@@ -1,4 +1,4 @@
-"""Devora CLI package."""
+"""Project-aware, role-driven workflows for coding agents."""
 
 from .version import __version__
 

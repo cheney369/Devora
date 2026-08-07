@@ -18,8 +18,11 @@ class Integration:
     openai_metadata: bool = False
 
     def command_path(self, command: str) -> Path:
+        command_name = "devora" if command == "run" else f"devora-{command}"
         if self.command_format == "skill":
-            return self.command_root / f"devora-{command}" / "SKILL.md"
+            return self.command_root / command_name / "SKILL.md"
+        if command == "run":
+            return self.command_root / "devora.md"
         return self.command_root / self.filename_pattern.format(command=command)
 
     @property
@@ -27,12 +30,15 @@ class Integration:
         return self.command_format == "skill"
 
     def invocation(self, command: str) -> str:
+        if command == "run":
+            return "$devora" if self.key == "codex" else "/devora"
         return self.invocation_pattern.format(command=command)
 
     def metadata_path(self, command: str) -> Path | None:
         if not self.openai_metadata:
             return None
-        return self.command_root / f"devora-{command}" / "agents" / "openai.yaml"
+        command_name = "devora" if command == "run" else f"devora-{command}"
+        return self.command_root / command_name / "agents" / "openai.yaml"
 
 
 INTEGRATIONS: dict[str, Integration] = {

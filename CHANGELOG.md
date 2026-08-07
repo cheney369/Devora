@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0
+
+- Replace the eight-command development chain with state-aware `Design → Build → Review` and a single `$devora` entry point.
+- Add `frontend`, `backend`, and `full-stack` development roles selected during initialization.
+- Accept free-form requirement text, files, directories, designs, images, links, and project evidence without a formal completeness gate.
+- Replace numbered `specs/` with readable `.devora/changes/<name>/` workspaces unrelated to Git branches.
+- Consolidate workflow artifacts into design, tasks, summary, review, and a self-contained handoff package.
+- Add frontend-first proposed contracts and implemented producer handoffs for cross-repository AI collaboration.
+- Add flat company/project/personal Rules, namespaced Skills, and personal preference discovery with inactive inferred candidates.
+- Remove the legacy Specify, Clarify, Plan, Tasks, Analyze, Resolve, and Implement public workflows and old artifact chain.
+
 ## 0.4.0
 
 - Make project-local Python workflow scripts the default backend while retaining Bash compatibility.

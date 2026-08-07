@@ -49,63 +49,61 @@ def main() -> int:
             raise SystemExit(f"Unexpected installed version: {version}")
 
         workspace = root / "中文 demo workspace"
-        run(devora, "init", workspace, "--integration", "opencode")
+        run(
+            devora,
+            "init",
+            workspace,
+            "--integration",
+            "opencode",
+            "--role",
+            "frontend",
+        )
         command_root = workspace / ".opencode/commands"
         script_root = workspace / ".devora/scripts/python"
         template_root = workspace / ".devora/templates"
-        expected_commands = {
-            "project-context",
-            "constitution",
-            "specify",
-            "clarify",
-            "plan",
-            "tasks",
-            "analyze",
-            "resolve",
-            "implement",
-            "review",
-        }
-        expected_scripts = {
-            "common.py",
-            "create_new_feature.py",
-            "check_prerequisites.py",
-            "setup_plan.py",
-            "setup_tasks.py",
-            "setup_review.py",
-        }
-        if not all(
-            (command_root / f"devora-{name}.md").is_file() for name in expected_commands
-        ) or not all((script_root / name).is_file() for name in expected_scripts):
+        expected_commands = {"design", "build", "review"}
+        expected_scripts = {"common.py", "workflow.py", "context.py"}
+        if (
+            not all(
+                (command_root / f"devora-{name}.md").is_file()
+                for name in expected_commands
+            )
+            or not (command_root / "devora.md").is_file()
+            or not all((script_root / name).is_file() for name in expected_scripts)
+        ):
             raise SystemExit("Wheel installation omitted commands or Python scripts")
-        if len(list(template_root.glob("*-template.md"))) < 10:
+        if len(list(template_root.glob("*.md"))) != 6:
             raise SystemExit("Wheel installation omitted workflow templates")
 
         created = run(
             python,
-            script_root / "create_new_feature.py",
-            "--json",
+            script_root / "workflow.py",
+            "setup",
+            "design",
             "--short-name",
             "wheel-smoke",
+            "--json",
             cwd=workspace,
         )
         payload = json.loads(created.stdout)
-        if not Path(payload["SPEC_FILE"]).is_file():
-            raise SystemExit("Installed workflow script did not create spec.md")
-        run(python, script_root / "setup_plan.py", "--json", cwd=workspace)
-        run(python, script_root / "setup_tasks.py", "--json", cwd=workspace)
-        analysis = Path(payload["FEATURE_DIR"]) / "analysis.md"
-        analysis.write_text("# Analysis\n\n**Result**: READY\n", encoding="utf-8")
+        if not Path(payload["DESIGN_FILE"]).is_file():
+            raise SystemExit("Installed workflow script did not create design.md")
         run(
             python,
-            script_root / "check_prerequisites.py",
+            script_root / "workflow.py",
+            "complete",
+            "design",
             "--json",
-            "--require-plan",
-            "--require-tasks",
-            "--require-analysis",
-            "--require-test-cases",
             cwd=workspace,
         )
-        run(python, script_root / "setup_review.py", "--json", cwd=workspace)
+        run(
+            python,
+            script_root / "workflow.py",
+            "setup",
+            "build",
+            "--json",
+            cwd=workspace,
+        )
     return 0
 
 
