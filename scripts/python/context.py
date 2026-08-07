@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -50,9 +51,15 @@ def stage_commands(root: Path, integration: object) -> dict[str, str]:
     }
 
 
+def user_home() -> Path:
+    """Resolve an explicitly configured home consistently across platforms."""
+    configured_home = os.environ.get("HOME")
+    return Path(configured_home) if configured_home else Path.home()
+
+
 def resolve(root: Path) -> dict[str, object]:
     configured = load_json(root / ".devora/init-options.json", label="init options")
-    user_config = Path.home() / ".config" / "devora"
+    user_config = user_home() / ".config" / "devora"
     company = user_config / "company"
     personal = user_config / "personal"
     project = root / ".devora" / "custom"
