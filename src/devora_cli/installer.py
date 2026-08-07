@@ -16,33 +16,17 @@ from .assets import asset_root
 from .integrations import Integration, get_integration
 from .version import __version__
 
-COMMANDS = (
-    "project-context",
-    "constitution",
-    "specify",
-    "clarify",
-    "plan",
-    "tasks",
-    "analyze",
-    "resolve",
-    "implement",
-    "review",
-)
+COMMANDS = ("run", "design", "build", "review")
 
 ARTIFACT_LANGUAGES = ("auto", "zh-CN", "en")
 SCRIPT_TYPES = ("py", "sh")
+ROLES = ("frontend", "backend", "full-stack")
 MANIFEST_SCHEMA_VERSION = 2
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 SCRIPT_NAMES = {
-    "CREATE_FEATURE": ("create_new_feature.py", "create-new-feature.sh"),
-    "CHECK_PREREQUISITES": (
-        "check_prerequisites.py",
-        "check-prerequisites.sh",
-    ),
-    "SETUP_PLAN": ("setup_plan.py", "setup-plan.sh"),
-    "SETUP_TASKS": ("setup_tasks.py", "setup-tasks.sh"),
-    "SETUP_REVIEW": ("setup_review.py", "setup-review.sh"),
+    "WORKFLOW": ("workflow.py", "workflow.sh"),
+    "CONTEXT": ("context.py", "context.sh"),
 }
 
 
@@ -52,6 +36,7 @@ class InstallResult:
     integration: str
     artifact_language: str
     script_type: str
+    role: str
     written: tuple[Path, ...]
     unchanged: tuple[Path, ...]
     removed: tuple[Path, ...]
@@ -186,33 +171,33 @@ def _render_command(source: Path, integration: Integration, script_type: str) ->
         return frontmatter + body
 
     command = source.stem
-    name = f"devora-{command}"
+    name = "devora" if command == "run" else f"devora-{command}"
     description = metadata.get("description", f"Devora {command} workflow")
     return (
         "---\n"
         f"name: {_quote_yaml(name)}\n"
         f"description: {_quote_yaml(description)}\n"
-        f"compatibility: {_quote_yaml('Requires a Devora project with a .devora directory')}\n"
-        "metadata:\n"
-        f"  author: {_quote_yaml('devora')}\n"
-        f"  source: {_quote_yaml('templates/commands/' + source.name)}\n"
         "---\n\n"
         f"{body}"
     )
 
 
 def _render_openai_metadata(source: Path, integration: Integration) -> str:
-    raw = source.read_text(encoding="utf-8")
-    metadata, _ = _strip_frontmatter(raw, source=source)
     command = source.stem
-    display_name = "Devora " + command.replace("-", " ").title()
-    description = metadata.get("description", f"Run the Devora {command} workflow")
+    display_name = "Devora" if command == "run" else "Devora " + command.title()
+    descriptions = {
+        "run": "Run the next Devora development stage.",
+        "design": "Design a grounded, implementation-ready change.",
+        "build": "Implement, validate, and hand off a change.",
+        "review": "Independently review and gate a change.",
+    }
+    description = descriptions[command]
     invocation = integration.invocation(command)
     return (
         "interface:\n"
         f"  display_name: {_quote_yaml(display_name)}\n"
         f"  short_description: {_quote_yaml(description)}\n"
-        f"  default_prompt: {_quote_yaml(f'Use {invocation} for this task.')}\n"
+        f"  default_prompt: {_quote_yaml(f'Use {invocation} to handle this development task.')}\n"
         "policy:\n"
         "  allow_implicit_invocation: true\n"
     )
@@ -304,11 +289,11 @@ def _load_manifest(project_root: Path, owner: str) -> dict[str, str]:
     if not isinstance(value, dict) or not isinstance(value.get("files"), dict):
         raise DevoraStateError(f"Invalid Devora manifest structure: {path}")
     schema_version = value.get("schema_version")
-    if schema_version not in (1, MANIFEST_SCHEMA_VERSION):
+    if schema_version != MANIFEST_SCHEMA_VERSION:
         raise DevoraStateError(
             f"Unsupported Devora manifest schema {schema_version!r}: {path}"
         )
-    if schema_version == MANIFEST_SCHEMA_VERSION and value.get("owner") != owner:
+    if value.get("owner") != owner:
         raise DevoraStateError(f"Devora manifest owner mismatch for {owner!r}: {path}")
 
     files: dict[str, str] = {}
@@ -335,21 +320,10 @@ def _is_integration_file(relative: Path, integration: Integration) -> bool:
 def _prior_files(
     project_root: Path, integration: Integration
 ) -> tuple[dict[str, str], dict[str, str]]:
-    core = _load_manifest(project_root, "core")
-    integration_files = _load_manifest(project_root, integration.key)
-    if core:
-        return core, integration_files
-
-    # Migrate the 0.3 combined manifest in memory. Constitution becomes user-owned.
-    migrated_core: dict[str, str] = {}
-    migrated_integration: dict[str, str] = {}
-    for raw_relative, digest in integration_files.items():
-        relative = _safe_relative(raw_relative)
-        if _is_integration_file(relative, integration):
-            migrated_integration[relative.as_posix()] = digest
-        elif relative.as_posix() != ".devora/memory/constitution.md":
-            migrated_core[relative.as_posix()] = digest
-    return migrated_core, migrated_integration
+    return (
+        _load_manifest(project_root, "core"),
+        _load_manifest(project_root, integration.key),
+    )
 
 
 def _core_files(
@@ -357,25 +331,37 @@ def _core_files(
     integration: Integration,
     artifact_language: str,
     script_type: str,
+    role: str,
 ) -> dict[Path, tuple[bytes, int]]:
     assets = asset_root()
     planned: dict[Path, tuple[bytes, int]] = {}
-    for source in sorted((assets / "templates").glob("*-template.md")):
+    for source in sorted((assets / "templates" / "artifacts").glob("*.md")):
         destination = project_root / ".devora" / "templates" / source.name
         planned[destination] = (source.read_bytes(), 0o644)
 
-    for folder, extension, mode in (
-        ("python", "*.py", 0o755),
-        ("bash", "*.sh", 0o755),
+    for source in sorted((assets / "templates" / "roles").glob("*.md")):
+        destination = project_root / ".devora" / "roles" / source.name
+        planned[destination] = (source.read_bytes(), 0o644)
+
+    for folder, mode in (
+        ("python", 0o755),
+        ("bash", 0o755),
     ):
-        for source in sorted((assets / "scripts" / folder).glob(extension)):
+        names = (
+            ("common.py", "workflow.py", "context.py")
+            if folder == "python"
+            else ("workflow.sh", "context.sh")
+        )
+        for name in names:
+            source = assets / "scripts" / folder / name
             destination = project_root / ".devora" / "scripts" / folder / source.name
             planned[destination] = (source.read_bytes(), mode)
 
     init_options = {
-        "version": 3,
+        "version": 4,
         "integration": integration.key,
-        "feature_numbering": "sequential",
+        "role": role,
+        "change_directory": ".devora/changes",
         "artifact_language": artifact_language,
         "script_type": script_type,
     }
@@ -383,6 +369,12 @@ def _core_files(
         (json.dumps(init_options, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         0o644,
     )
+    for relative in (
+        Path(".devora/changes/.gitkeep"),
+        Path(".devora/custom/rules/.gitkeep"),
+        Path(".devora/custom/skills/.gitkeep"),
+    ):
+        planned[project_root / relative] = (b"", 0o644)
     return planned
 
 
@@ -579,9 +571,7 @@ def uninstall(project_root: Path, integration: Integration) -> UninstallResult:
     root = project_root.expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"Project path is not a directory: {root}")
-    core_manifest_exists = _manifest_path(root, "core").is_file()
     _load_manifest(root, "core")
-    legacy_core, _ = _prior_files(root, integration)
     result = _remove_integration_files(root, integration)
 
     options = _load_options(root)
@@ -605,14 +595,6 @@ def uninstall(project_root: Path, integration: Integration) -> UninstallResult:
                         json.dumps(core_value, ensure_ascii=False, indent=2) + "\n"
                     ).encode("utf-8"),
                 )
-        elif legacy_core and not core_manifest_exists:
-            legacy_core[".devora/init-options.json"] = _hash_file(options_path)
-            remaining = {
-                relative: digest
-                for relative, digest in legacy_core.items()
-                if (root / _safe_relative(relative)).is_file()
-            }
-            _write_manifest_hashes(root, "core", remaining)
     return result
 
 
@@ -623,6 +605,7 @@ def install(
     force: bool = False,
     artifact_language: str | None = None,
     script_type: str | None = None,
+    role: str | None = None,
 ) -> InstallResult:
     project_root = project_root.expanduser().resolve()
     project_root.mkdir(parents=True, exist_ok=True)
@@ -652,6 +635,14 @@ def install(
             f"Unsupported script type {script_type!r}. Choose one of: {supported}"
         )
 
+    if role is None:
+        configured_role = existing_options.get("role", "full-stack")
+        role = configured_role if isinstance(configured_role, str) else "full-stack"
+    role = role or "full-stack"
+    if role not in ROLES:
+        supported = ", ".join(ROLES)
+        raise ValueError(f"Unsupported role {role!r}. Choose one of: {supported}")
+
     previous_key = existing_options.get("integration")
     prior_core, prior_integration = _prior_files(project_root, integration)
     if (
@@ -663,7 +654,7 @@ def install(
         legacy_core, _ = _prior_files(project_root, get_integration(previous_key))
         prior_core = legacy_core
 
-    core = _core_files(project_root, integration, artifact_language, script_type)
+    core = _core_files(project_root, integration, artifact_language, script_type, role)
     integration_plan = _integration_files(project_root, integration, script_type)
     combined_plan = {**core, **integration_plan}
     combined_prior = {**prior_core, **prior_integration}
@@ -689,13 +680,6 @@ def install(
         project_root, combined_plan, combined_prior, force=force
     )
 
-    constitution_source = asset_root() / "templates" / "constitution-template.md"
-    constitution_path = project_root / ".devora" / "memory" / "constitution.md"
-    _ensure_inside(project_root, constitution_path)
-    if not constitution_path.exists():
-        _atomic_write(constitution_path, constitution_source.read_bytes())
-        written.append(constitution_path.relative_to(project_root))
-
     core_manifest = _write_manifest(project_root, "core", core)
     integration_manifest = _write_manifest(
         project_root,
@@ -705,12 +689,12 @@ def install(
     )
     written.extend((core_manifest, integration_manifest))
 
-    # Remove the superseded legacy manifest only when switching ownership names.
     return InstallResult(
         project_root=project_root,
         integration=integration.key,
         artifact_language=artifact_language,
         script_type=script_type,
+        role=role,
         written=tuple(dict.fromkeys(written)),
         unchanged=tuple(unchanged),
         removed=tuple(dict.fromkeys((*switched_removed, *removed))),

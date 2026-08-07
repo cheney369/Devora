@@ -33,40 +33,6 @@ def load_json(path: Path, *, label: str) -> dict[str, Any]:
     return value
 
 
-def feature_dir_from_state(root: Path) -> Path:
-    state_path = root / ".devora" / "feature.json"
-    if not state_path.is_file():
-        raise DevoraScriptError("no active feature. Run the specify command first.")
-
-    state = load_json(state_path, label="active feature state")
-    raw_directory = state.get("feature_directory")
-    if not isinstance(raw_directory, str) or not raw_directory.strip():
-        raise DevoraScriptError(
-            "invalid active feature state: feature_directory must be a string"
-        )
-
-    relative = Path(raw_directory)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise DevoraScriptError("unsafe feature_directory in .devora/feature.json")
-
-    resolved = (root / relative).resolve()
-    try:
-        resolved.relative_to(root.resolve())
-    except ValueError as exc:
-        raise DevoraScriptError("feature_directory escapes the workspace root") from exc
-    return resolved
-
-
-def available_design_docs(feature_dir: Path) -> str:
-    docs: list[str] = []
-    for name in ("research.md", "data-model.md", "quickstart.md"):
-        if (feature_dir / name).is_file():
-            docs.append(name)
-    if (feature_dir / "contracts").is_dir():
-        docs.append("contracts/")
-    return ",".join(docs)
-
-
 def copy_template_if_missing(root: Path, template: str, destination: Path) -> None:
     if destination.exists():
         if not destination.is_file() or destination.is_symlink():

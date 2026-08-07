@@ -1,151 +1,104 @@
-# Devora Architecture
+# Devora v1 Architecture
 
-## Product Definition
+## Product boundary
 
-Devora is a CLI-installed development workflow for coding agents. It encodes when an agent should read project context, which artifacts each stage must produce, and which prior artifacts later stages must inherit.
+Devora is a CLI-installed development workflow for coding agents. It installs deterministic project state scripts, role guidance, artifact skeletons, and agent-native commands. The connected agent reads requirements and real code, makes engineering decisions, implements changes, and runs validation.
 
-Devora is deliberately not:
+Devora is not a model runtime, code index, vector database, AST service, Git branch manager, QA acceptance system, or multi-agent orchestrator.
 
-- a code indexer or search engine;
-- an AST analysis service;
-- a vector database or RAG runtime;
-- a coding-agent runtime;
-- a multi-agent orchestration platform.
-
-Those capabilities belong to the connected coding agent and its tools.
-
-## Runtime Model
+## Runtime model
 
 ```text
-devora init
-    |
-    +-- installs shared files under .devora/
-    +-- installs integration-specific agent commands
-    +-- initializes the project constitution
-    +-- records separate core and integration ownership manifests
-
-coding agent invokes an installed command
-    |
-    +-- reads command instructions
-    +-- reads required prior artifacts
-    +-- inspects the real project when instructed
-    +-- writes the next artifact or implements code
+devora init --role <frontend|backend|full-stack>
+        ↓
+install Core + roles + scripts + Agent commands
+        ↓
+$devora reads deterministic state
+        ↓
+Design → Build → Review
 ```
 
-The Python CLI runs during installation, upgrades, and integration lifecycle
-operations. Project-local Python scripts provide deterministic feature-path and
-artifact setup. The workflow reasoning itself runs inside the connected agent.
+Users may enter a specific stage, but `$devora` is the normal state-aware entry point.
 
-## Workflow
+## Core and role composition
+
+The effective protocol is:
 
 ```text
-project-context (optional)
-    -> constitution
-    -> specify [includes internal impact analysis]
-    -> clarify (optional)
-    -> plan
-    -> tasks
-    -> analyze [persists routed findings]
-    -> resolve [when NOT_READY]
-    -> implement
-    -> review [independent gates and human PR approval]
+Core stage
++ active role guidance
++ company rules
++ project rules
++ personal preferences and rules
++ explicitly selected custom skills
 ```
 
-`project-context` creates a durable workspace snapshot only when the user invokes it. `specify` never requires that snapshot: it always instructs the agent to verify request-relevant facts against current code before defining requirements.
+Core owns stage ordering, artifact paths, task completion semantics, independent review, and explicit human approval. Roles add relevant engineering concerns but cannot weaken Core.
 
-Impact analysis is internal to `specify`. Its durable conclusions are captured in the existing-system, scope, impact, inference, and unknown sections of `spec.md`; Devora does not create a separate feature-impact artifact.
+## Stages
 
-The later consistency analysis is different: `analyze` persists `analysis.md` but does not modify business code or authoritative feature artifacts. `resolve` consumes that report, automatically repairs engineering inconsistencies, batches true product decisions for the user, updates every affected artifact, and re-checks readiness.
+### Design
 
-## Human Control Plane
+Design accepts free-form text, files, directories, images, designs, links, tickets, and code paths. The agent inventories relevant sources, inspects the real project, fills reasonable gaps, records material assumptions, and asks only when a product-significant decision cannot be inferred safely.
 
-Devora separates detailed agent execution artifacts from a continuously refreshed `summary.md`. People approve product intent after specification and delivery risk before PR; they are not expected to edit machine-oriented plans or task lists.
+Design writes `design.md`, `tasks.md`, and `summary.md`. Former clarification, consistency analysis, and repair behavior are internal reasoning, not user-visible stages or formal input gates.
 
-The pre-PR `review` stage independently inspects the implementation diff, rechecks required validation, produces a focused `review.md`, and records explicit human approval. Devora does not create or merge a PR unless the connected coding agent is separately asked to do so.
+### Build
 
-## Requirement Intake and Language
+Build preflights the execution environment, implements dependency-aware tasks, tracks implementation and validation separately, executes role-appropriate checks, and writes a self-contained handoff package.
 
-`specify` may consume documents, images, product designs, tickets, links, APIs, and conversation input through the connected agent's capabilities. `intake.md` records accessible and inaccessible sources, stable source IDs, conflicts, gaps, and traceability into requirements.
+### Review
 
-Artifact language is configured as `auto`, `zh-CN`, or `en`. Each feature locks one language while preserving code identifiers, API names, exact contract strings, and source terminology.
+Review independently inspects the implementation and handoff, reruns material validation, records prioritized findings, and stops at an explicit human approval gate.
 
-## Agent Integrations
-
-Devora adapts only the command-discovery layer:
-
-| Integration | Format | Project location |
-|-------------|--------|------------------|
-| Codex | Agent Skills | `.agents/skills/devora-*/SKILL.md` |
-| Claude Code | Agent Skills | `.claude/skills/devora-*/SKILL.md` |
-| OpenCode | Custom commands | `.opencode/commands/devora-*.md` |
-| Cursor | Custom commands | `.cursor/commands/devora-*.md` |
-| Generic | Markdown commands | `.devora/commands/devora.*.md` |
-
-All integrations receive the same workflow body and project-local script
-backend. Switching integrations does not recreate or discard shared memory or
-feature artifacts.
-
-## Task and Readiness State
-
-A task has independent implementation and validation states. Its checkbox becomes complete only when implementation is done or not applicable, validation passed, and all dependencies are complete. Long-running operations with active progress remain in progress; only concrete failures or required external actions become blockers.
-
-Devora distinguishes:
-
-- artifact readiness: specifications, plans, tests, and tasks are consistent enough to implement;
-- execution environment: required commands and services are verified, partial, or unknown;
-- delivery readiness: implementation, validation, review, and human approval are complete.
-
-## Finding Ownership
-
-| Resolution kind | Owner | Behavior |
-|-----------------|-------|----------|
-| `AUTO_FIX` | Coding Agent | Repair workflow artifacts without asking the user |
-| `USER_DECISION` | User chooses; Agent writes | Ask plain-language options and synchronize all affected artifacts |
-| `EXTERNAL_BLOCKED` | Named external owner | State the exact permission, credential, or infrastructure action |
-| `ACCEPTED_RISK` | User explicitly accepts | Record impact, reason, mitigation, and follow-up |
-
-Users are never asked to edit Devora documents directly.
-
-## Source Layout
+## Change state
 
 ```text
-src/devora_cli/
-├── cli.py             # Typer commands
-├── installer.py       # safe, conflict-aware installation
-├── integrations.py    # agent-specific command locations and invocation names
-└── assets.py          # source-checkout and wheel asset resolution
-
-templates/
-├── commands/          # instructions executed by coding agents
-└── *-template.md      # project and feature artifacts
-
-scripts/python/        # default cross-platform path/state setup
-scripts/bash/          # compatibility backend
-scripts/ci/            # built-wheel smoke validation
-tests/                 # CLI, installer, safety, and workflow-chain tests
+.devora/
+├── change.json
+├── changes/
+│   └── <readable-change-name>/
+│       ├── design.md
+│       ├── tasks.md
+│       ├── summary.md
+│       ├── review.md
+│       └── handoff/
+│           ├── handoff.md
+│           ├── manifest.json
+│           └── contracts/
+├── custom/
+│   ├── rules/
+│   └── skills/
+├── roles/
+├── scripts/
+└── templates/
 ```
 
-## Responsibility Boundary
+Change folders are a readable project display and workflow record. They have no Git branch semantics. `.devora/change.json` points to the active change and records Design, Build, and Review state.
 
-| Responsibility | Devora | Coding Agent |
-|----------------|--------|--------------|
-| Install workflow commands | Yes | No |
-| Locate the active feature | Yes | Uses result |
-| Check artifact prerequisites | Yes | Uses result |
-| Search and read source code | No | Yes |
-| Understand architecture | No | Yes |
-| Analyze feature impact | Defines process | Performs analysis |
-| Generate workflow artifacts | Provides templates | Writes content |
-| Implement and validate code | Defines gates | Performs work |
+## Handoff
 
-## Installation Safety
+The handoff package is the cross-repository collaboration boundary. It describes the delivered or proposed capability, producer role, revision, consumer contract, integration/verification steps, evidence, assumptions, and limitations. Optional machine-readable contracts, schemas, examples, and mocks live under `contracts/`.
 
-- All destinations must remain inside the target project.
-- Installation refuses symlinked destination paths.
-- Managed files that still match their recorded hashes upgrade automatically.
-- Obsolete, unmodified managed files are removed during upgrade.
+Frontend-first mock contracts use `PROPOSED`; delivered backend contracts and completed behavior use `IMPLEMENTED`. Transport is deliberately external to Devora: teams may use document systems, API platforms, Git, tickets, or attachments.
+
+## Customization
+
+```text
+Company: ~/.config/devora/company/{rules,skills}
+Project: <project>/.devora/custom/{rules,skills}
+Personal: ~/.config/devora/personal/{preferences.md,rules,skills}
+```
+
+Rules are flat Markdown files with no required schema. Skills use `<name>/SKILL.md` and receive source namespaces. Precedence is `Core > Company > Project > Personal`; lower layers may add guidance but cannot weaken higher-precedence constraints.
+
+Explicit durable preferences may be active. AI-inferred patterns remain inactive candidates until confirmed.
+
+## Installation safety
+
+- Managed destinations must remain inside the project.
+- Symlinked managed paths are rejected.
+- Manifests use SHA-256 ownership tracking.
 - Modified managed files are preserved unless `--force` is explicit.
-- The project constitution is created once and is never overwritten by later initialization.
-- Core files and integration files have separate hash manifests.
-- Manifest entries reject absolute paths, parent traversal, backslashes, invalid
-  hashes, and symlinked destinations before file mutation.
+- Core and Agent integration ownership remain separate.
+- Switching integrations does not delete change artifacts or custom content.
