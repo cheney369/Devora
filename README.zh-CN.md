@@ -4,130 +4,116 @@
 
 ![Devora](docs/assets/devora-banner.png)
 
-**面向 Coding Agent、理解真实项目、支持角色化交付的 AI 研发工作流。**
+[![CI](https://github.com/cheney369/Devora/actions/workflows/ci.yml/badge.svg)](https://github.com/cheney369/Devora/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-Devora 将自由形式的研发输入转化为可执行、可验证、可交付的项目变更。它不要求产品文档遵循固定模板，也不实现自己的模型运行时；真正的理解、设计、编码和验证由接入的 Coding Agent 完成。
+Devora 是一套面向 AI Coding Agent 的项目级研发工作流。它可以接入已有代码仓库，为需求设计、功能实现、工程验证和研发交付提供统一流程，并持续保留清晰的变更记录。
 
-## 核心体验
+Devora 与现有 Coding Agent 配合使用，通过安装原生指令和项目级工作流文件提供能力，不引入独立的模型运行环境。
 
-研发流程只有三个阶段：
+## 为什么使用 Devora
 
-```text
-Design → Build → Review
-```
+- **统一研发流程**：通过 Design、Build、Review 三个阶段规范功能交付。
+- **理解真实项目**：结合仓库代码、项目文档和工程约定开展研发工作。
+- **适配研发角色**：为前端、后端和全栈项目提供不同的研发关注点。
+- **完整变更记录**：集中管理设计、任务、进度、审查结果和交付信息。
+- **支持团队定制**：按公司级、项目级和个人级加载可复用规则与 Skill。
+- **兼容多种 Agent**：在支持的 Coding Agent 之间复用一致的研发方式。
 
-普通用户只需记住一个入口：
+## 快速开始
 
-```text
-$devora
-```
+### 1. 安装 Devora
 
-Devora 根据当前状态自动开始或继续 Design、Build、Review，直到完成、遇到无法安全推断的重要决策、具体外部阻塞，或需要人工批准。
-
-## 安装
+Devora 需要 Python 3.11 或更高版本。推荐使用 [uv](https://docs.astral.sh/uv/) 安装：
 
 ```bash
 uv tool install devora-cli
-cd /path/to/project
-devora init . --role frontend
 ```
 
-内置研发角色：
-
-```text
-frontend
-backend
-full-stack
-```
-
-也可以指定 Agent 集成：
+确认安装结果：
 
 ```bash
-devora init . --integration codex --role backend
-devora init . --integration claude --role frontend
-devora init . --integration cursor --role full-stack
+devora --version
 ```
 
-## 需求输入
+### 2. 初始化项目
 
-输入可以是任意组合：自然语言、产品文档、目录、PDF、图片、UI 设计、接口文档、工单、链接或代码路径。
+进入需要使用 Devora 的代码仓库并执行：
+
+```bash
+cd /path/to/project
+devora init . --integration codex --role frontend --language zh-CN
+```
+
+请选择与当前 Coding Agent 对应的集成，以及与代码仓库匹配的研发角色。初始化操作只会安装 Devora 工作流文件，不会修改业务代码。
+
+### 3. 发起第一个研发任务
+
+使用 Coding Agent 打开项目，通过清晰的任务目标和相关资料启动 Devora：
 
 ```text
 $devora
 
-开发订单取消功能。
+实现订单取消功能。
 
 相关资料：
 - ./requirements/order-cancel/
-- ./docs/order-api/
-- UI 设计：https://figma.com/...
-
-补充说明：前端可以先使用 Mock，后端完成后再对接。
+- ./docs/order-api.md
+- https://www.figma.com/design/...
 ```
 
-当用户提供目录时，Agent 会递归清点并读取相关资料，忽略依赖、构建、缓存和临时目录。输入不需要符合 Devora 模板，也不存在形式化完整性门禁。
+除了直接描述任务，还可以提供项目文件、资料目录、产品文档、接口文档、工单链接和 UI 设计等信息。
 
-信息不足时，Agent 优先检查资料、真实代码和 Rules，作出合理推断并记录重要假设。只有无法安全推断且会实质改变产品行为的问题才询问用户。
+对于使用斜杠命令的集成，请使用 `/devora` 代替 `$devora`。
 
-## 三阶段流程
+### 4. 查看研发结果
 
-### Design
-
-- 读取自由形式需求和资料目录；
-- 检查真实项目、既有行为和约定；
-- 根据角色补充合理设计；
-- 生成 `design.md`、`tasks.md` 和 `summary.md`；
-- 内部检查一致性并自动处理可修复问题。
-
-### Build
-
-- 按依赖执行任务；
-- 分别记录实现和验证状态；
-- 运行角色与项目要求的开发验证；
-- 生成另一个 AI 可独立理解的 Handoff Package。
-
-### Review
-
-- 独立检查真实实现和差异；
-- 重新运行关键验证；
-- 检查 Design 覆盖和 Handoff 质量；
-- 形成结论并等待明确人工批准。
-
-高级用户可以直接调用：
+Devora 会为每项研发任务创建独立的变更目录：
 
 ```text
-$devora-design
-$devora-build
-$devora-review
+.devora/changes/order-cancel/
+├── design.md
+├── tasks.md
+├── summary.md
+├── review.md
+└── handoff/
 ```
 
-## Change 工作区
+通过 `summary.md` 查看当前进度，通过 `review.md` 查看最终审查结果，通过 `handoff/` 获取集成和交付信息。
 
-每个需求使用可读名称展示在项目中，与 Git 分支无关：
+## 工作流程
 
 ```text
-.devora/changes/
-├── order-cancel/
-│   ├── design.md
-│   ├── tasks.md
-│   ├── summary.md
-│   ├── review.md
-│   └── handoff/
-├── product-search/
-└── user-disable/
+Design  →  Build  →  Review  →  人工确认
 ```
 
-`.devora/change.json` 只保存当前活动变更和三阶段状态。
+| 阶段 | 主要职责 | 核心产物 |
+|---|---|---|
+| Design | 理解研发目标并确定实现方案 | `design.md`、`tasks.md`、`summary.md` |
+| Build | 完成研发任务并执行必要的工程验证 | 代码变更、验证结果、交付资料 |
+| Review | 根据设计目标和交付要求审查实现结果 | `review.md`、更新后的 `summary.md` |
 
-## 角色
+主入口会根据项目当前状态进入相应阶段。熟悉工作流后，也可以直接调用指定阶段：
 
-`frontend` 重点处理产品资料、UI 设计、页面状态、组件、API/Mock、浏览器和视觉验证。
+| 阶段 | Codex | 斜杠命令集成 |
+|---|---|---|
+| 完整工作流 | `$devora` | `/devora` |
+| Design | `$devora-design` | `/devora-design` |
+| Build | `$devora-build` | `/devora-build` |
+| Review | `$devora-review` | `/devora-review` |
 
-`backend` 重点处理业务规则、契约、数据、权限、事务、幂等、兼容性、可观测性和集成验证。
+## 研发角色
 
-`full-stack` 根据真实项目组合前后端关注点，先定义契约，再完成生产方、消费方和端到端验证。
+每个代码仓库需要选择一个研发角色：
 
-切换角色：
+| 角色 | 推荐场景 | 主要关注点 |
+|---|---|---|
+| `frontend` | Web 前端和客户端项目 | 页面交互、组件、应用状态、接口集成与视觉验证 |
+| `backend` | 服务端和后端项目 | 业务逻辑、服务契约、数据、权限、可靠性与集成验证 |
+| `full-stack` | 前后端一体项目或端到端研发 | 前端与后端的协同交付 |
+
+通过 CLI 查看或切换角色：
 
 ```bash
 devora role list
@@ -135,67 +121,46 @@ devora role current .
 devora role use backend .
 ```
 
-## Handoff Package
+## 自定义配置
 
-Build 输出：
+Devora 支持从三个范围加载 Markdown 规则和 Agent Skill：
 
-```text
-handoff/
-├── handoff.md
-├── manifest.json
-└── contracts/
-```
+| 范围 | 位置 | 典型用途 |
+|---|---|---|
+| 公司级 | `~/.config/devora/company/` | 公司统一的工程规范 |
+| 项目级 | `<project>/.devora/custom/` | 当前仓库的开发约定和工作方式 |
+| 个人级 | `~/.config/devora/personal/` | 个人偏好和可复用 Skill |
 
-它包含交付能力、消费者契约、请求响应或 Mock、集成方式、验证证据和已知限制。前端先行的 Mock 契约标记为 `PROPOSED`；已交付能力标记为 `IMPLEMENTED`。
-
-## 轻量定制
-
-公司级：
+每个范围均可包含：
 
 ```text
-~/.config/devora/company/
-├── rules/
-└── skills/
+rules/                  Markdown 规则文件
+skills/<name>/SKILL.md  Agent Skill
 ```
 
-项目级：
+个人级配置还可以包含 `preferences.md`。
 
-```text
-.devora/custom/
-├── rules/
-└── skills/
-```
+## 支持的集成
 
-个人级：
-
-```text
-~/.config/devora/personal/
-├── preferences.md
-├── rules/
-└── skills/
-```
-
-`rules/` 直接接受普通 Markdown，不要求子目录或固定格式。`skills/` 使用 `<name>/SKILL.md`。自定义 Skill 使用 `company:`、`project:`、`personal:` 命名空间。
-
-优先级：
-
-```text
-Core > Company > Project > Personal
-```
-
-个人明确表达的长期偏好可以写入 `preferences.md`；AI 推断的偏好只能作为未激活候选记录，不能静默生效。
-
-## 支持的 Coding Agent
-
-| 集成 | 参数 | 调用方式 |
+| Coding Agent | 集成名称 | 主入口 |
 |---|---|---|
 | Codex | `codex` | `$devora` |
 | Claude Code | `claude` | `/devora` |
 | OpenCode | `opencode` | `/devora` |
 | Cursor | `cursor` | `/devora` |
-| 通用 Markdown | `generic` | `/devora` |
+| 通用 Markdown Agent | `generic` | `/devora` |
 
-## 开发验证
+查看、切换或升级集成：
+
+```bash
+devora integrations
+devora integration use claude .
+devora integration upgrade .
+```
+
+使用 `devora <command> --help` 查看完整的 CLI 参数说明。
+
+## 本地开发
 
 ```bash
 uv sync --extra test
@@ -204,6 +169,16 @@ uvx ruff format --check src tests scripts/python scripts/ci
 uvx ruff check src tests scripts/python scripts/ci
 ```
 
-Devora 使用 Apache-2.0 许可证。
+相关文档：
 
-产品范围见 [Devora v1 Product Requirements](docs/v1-product-requirements.md)，技术设计见 [Architecture](docs/architecture.md)。
+- [架构说明](docs/architecture.md)
+- [更新记录](CHANGELOG.md)
+- [问题反馈](https://github.com/cheney369/Devora/issues)
+
+## 项目状态
+
+Devora 当前处于 Alpha 阶段，在稳定版本发布前，命令接口和生成的工作流文件可能继续调整。
+
+## 许可证
+
+Devora 基于 [Apache License 2.0](LICENSE) 开源。
