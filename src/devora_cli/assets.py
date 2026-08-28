@@ -14,7 +14,7 @@ def asset_root() -> Path:
         return packaged_path
 
     checkout_root = Path(__file__).resolve().parents[2]
-    if (checkout_root / "templates").is_dir() and (checkout_root / "scripts").is_dir():
+    if (checkout_root / "templates").is_dir():
         return checkout_root
 
     raise RuntimeError("Devora workflow assets could not be located")

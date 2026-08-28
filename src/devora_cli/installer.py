@@ -1,4 +1,4 @@
-"""Install and manage Devora workflow files in a target project."""
+"""Install Devora project context and coding-agent adapters."""
 
 from __future__ import annotations
 
@@ -14,20 +14,20 @@ from typing import Any
 
 from .assets import asset_root
 from .integrations import Integration, get_integration
-from .version import __version__
+from .project import load_state, new_state, write_state
 
 COMMANDS = ("run", "design", "build", "review")
-
 ARTIFACT_LANGUAGES = ("auto", "zh-CN", "en")
-SCRIPT_TYPES = ("py", "sh")
-ROLES = ("frontend", "backend", "full-stack")
-MANIFEST_SCHEMA_VERSION = 2
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-
-SCRIPT_NAMES = {
-    "WORKFLOW": ("workflow.py", "workflow.sh"),
-    "CONTEXT": ("context.py", "context.sh"),
-}
+PRE_V2_MARKERS = (
+    Path(".devora/init-options.json"),
+    Path(".devora/change.json"),
+    Path(".devora/integrations"),
+    Path(".devora/custom"),
+    Path(".devora/roles"),
+    Path(".devora/scripts"),
+    Path(".devora/templates"),
+)
 
 
 @dataclass(frozen=True)
@@ -35,8 +35,6 @@ class InstallResult:
     project_root: Path
     integration: str
     artifact_language: str
-    script_type: str
-    role: str
     written: tuple[Path, ...]
     unchanged: tuple[Path, ...]
     removed: tuple[Path, ...]
@@ -58,12 +56,13 @@ class InstallConflictError(RuntimeError):
         super().__init__(
             "Refusing to overwrite modified or untracked Devora files:\n"
             f"{labels}\n"
-            "Re-run with --force to replace them. The project constitution is never overwritten."
+            "Re-run with --force to replace generated adapter files. "
+            "Project context is always preserved."
         )
 
 
 class DevoraStateError(ValueError):
-    """Invalid persisted Devora state or manifest data."""
+    """Invalid persisted Devora installation state."""
 
 
 def _hash_bytes(content: bytes) -> str:
@@ -75,7 +74,6 @@ def _hash_file(path: Path) -> str:
 
 
 def _quote_yaml(value: str) -> str:
-    # JSON double-quoted strings are valid YAML and correctly escape controls/newlines.
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -130,36 +128,12 @@ def _strip_frontmatter(content: str, *, source: Path) -> tuple[dict[str, str], s
     return metadata, "".join(lines[closing_index + 1 :]).lstrip("\r\n")
 
 
-def _script_invocations(script_type: str) -> dict[str, str]:
-    if script_type not in SCRIPT_TYPES:
-        supported = ", ".join(SCRIPT_TYPES)
-        raise ValueError(
-            f"Unsupported script type {script_type!r}. Choose one of: {supported}"
-        )
-    invocations: dict[str, str] = {}
-    for key, (python_name, bash_name) in SCRIPT_NAMES.items():
-        if script_type == "py":
-            value = f"python .devora/scripts/python/{python_name}"
-        else:
-            value = f"bash .devora/scripts/bash/{bash_name}"
-        invocations[f"__DEVORA_SCRIPT_{key}__"] = value
-    return invocations
-
-
-def _render_command(source: Path, integration: Integration, script_type: str) -> str:
+def _render_command(source: Path, integration: Integration) -> str:
     raw = source.read_text(encoding="utf-8")
     metadata, body = _strip_frontmatter(raw, source=source)
-    replacements = {
-        **{
-            f"__DEVORA_COMMAND_{command.upper().replace('-', '_')}__": (
-                integration.invocation(command)
-            )
-            for command in COMMANDS
-        },
-        **_script_invocations(script_type),
-    }
-    for placeholder, value in replacements.items():
-        body = body.replace(placeholder, value)
+    for command in COMMANDS:
+        placeholder = f"__DEVORA_COMMAND_{command.upper().replace('-', '_')}__"
+        body = body.replace(placeholder, integration.invocation(command))
 
     if not integration.skills:
         if not integration.include_frontmatter:
@@ -167,8 +141,7 @@ def _render_command(source: Path, integration: Integration, script_type: str) ->
         frontmatter = "---\n"
         for key, value in metadata.items():
             frontmatter += f"{key}: {_quote_yaml(value)}\n"
-        frontmatter += "---\n\n"
-        return frontmatter + body
+        return frontmatter + "---\n\n" + body
 
     command = source.stem
     name = "devora" if command == "run" else f"devora-{command}"
@@ -186,17 +159,16 @@ def _render_openai_metadata(source: Path, integration: Integration) -> str:
     command = source.stem
     display_name = "Devora" if command == "run" else "Devora " + command.title()
     descriptions = {
-        "run": "Run the next Devora development stage.",
-        "design": "Design a grounded, implementation-ready change.",
-        "build": "Implement, validate, and hand off a change.",
-        "review": "Independently review and gate a change.",
+        "run": "Handle a development task with project-aware Devora context.",
+        "design": "Clarify and design an implementation-ready change.",
+        "build": "Implement and validate an active change.",
+        "review": "Review risk, evidence, and release readiness.",
     }
-    description = descriptions[command]
     invocation = integration.invocation(command)
     return (
         "interface:\n"
         f"  display_name: {_quote_yaml(display_name)}\n"
-        f"  short_description: {_quote_yaml(description)}\n"
+        f"  short_description: {_quote_yaml(descriptions[command])}\n"
         f"  default_prompt: {_quote_yaml(f'Use {invocation} to handle this development task.')}\n"
         "policy:\n"
         "  allow_implicit_invocation: true\n"
@@ -207,35 +179,33 @@ def _safe_relative(raw_path: str | Path) -> Path:
     raw_text = str(raw_path)
     windows_path = PureWindowsPath(raw_text)
     if "\\" in raw_text or windows_path.is_absolute() or windows_path.drive:
-        raise ValueError(f"Unsafe manifest path: {raw_path}")
+        raise DevoraStateError(f"Unsafe installation path: {raw_path}")
     path = Path(raw_path)
     if path.is_absolute() or not path.parts or ".." in path.parts:
-        raise ValueError(f"Unsafe manifest path: {path}")
+        raise DevoraStateError(f"Unsafe installation path: {path}")
     normalized = Path(*[part for part in path.parts if part not in ("", ".")])
     if not normalized.parts:
-        raise ValueError(f"Unsafe manifest path: {path}")
+        raise DevoraStateError(f"Unsafe installation path: {path}")
     return normalized
 
 
 def _ensure_inside(root: Path, destination: Path) -> None:
-    root_resolved = root.resolve()
     try:
-        destination.resolve().relative_to(root_resolved)
+        destination.resolve().relative_to(root.resolve())
     except ValueError as exc:
-        raise ValueError(
+        raise DevoraStateError(
             f"Installation path escapes project root: {destination}"
         ) from exc
 
     current = root
-    relative = destination.relative_to(root)
-    for part in relative.parts[:-1]:
+    for part in destination.relative_to(root).parts[:-1]:
         current = current / part
         if current.is_symlink():
-            raise ValueError(
+            raise DevoraStateError(
                 f"Refusing to access through symlinked directory: {current}"
             )
     if destination.is_symlink():
-        raise ValueError(f"Refusing to access symlinked file: {destination}")
+        raise DevoraStateError(f"Refusing to access symlinked file: {destination}")
 
 
 def _atomic_write(path: Path, content: bytes, mode: int = 0o644) -> None:
@@ -253,141 +223,88 @@ def _atomic_write(path: Path, content: bytes, mode: int = 0o644) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _load_options(project_root: Path) -> dict[str, Any]:
-    path = project_root / ".devora" / "init-options.json"
-    if not path.is_file():
-        return {}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(
-            f"Invalid Devora initialization options: {path}: {exc}"
-        ) from exc
-    if not isinstance(value, dict):
-        raise DevoraStateError(f"Invalid Devora initialization options: {path}")
-    return value
-
-
-def read_init_options(project_root: Path) -> dict[str, Any]:
-    """Read validated initialization options for CLI lifecycle commands."""
-    return _load_options(project_root.expanduser().resolve())
-
-
-def _manifest_path(project_root: Path, owner: str) -> Path:
-    return project_root / ".devora" / "integrations" / f"{owner}.manifest.json"
-
-
-def _load_manifest(project_root: Path, owner: str) -> dict[str, str]:
-    path = _manifest_path(project_root, owner)
-    if not path.is_file():
-        return {}
-    _ensure_inside(project_root, path)
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Invalid Devora manifest: {path}: {exc}") from exc
-    if not isinstance(value, dict) or not isinstance(value.get("files"), dict):
-        raise DevoraStateError(f"Invalid Devora manifest structure: {path}")
-    schema_version = value.get("schema_version")
-    if schema_version != MANIFEST_SCHEMA_VERSION:
+def _reject_pre_v2_project(project_root: Path) -> None:
+    markers = [path for path in PRE_V2_MARKERS if (project_root / path).exists()]
+    if markers:
+        labels = ", ".join(path.as_posix() for path in markers)
         raise DevoraStateError(
-            f"Unsupported Devora manifest schema {schema_version!r}: {path}"
+            "This is a pre-v2 Devora project and automatic migration is not supported. "
+            f"Pre-v2 markers: {labels}. Initialize v2 from a clean .devora directory."
         )
-    if value.get("owner") != owner:
-        raise DevoraStateError(f"Devora manifest owner mismatch for {owner!r}: {path}")
 
-    files: dict[str, str] = {}
-    for raw_relative, digest in value["files"].items():
+
+def read_project_options(project_root: Path) -> dict[str, Any]:
+    """Read lifecycle options from an initialized v2 project."""
+    root = project_root.expanduser().resolve()
+    state = load_state(root)
+    return {
+        "integration": state.get("integration"),
+        "artifact_language": state.get("artifact_language", "auto"),
+    }
+
+
+def _validate_hashes(value: object, *, source: Path) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise DevoraStateError(f"Invalid installed file state: {source}")
+    result: dict[str, str] = {}
+    for raw_relative, digest in value.items():
         if not isinstance(raw_relative, str) or not isinstance(digest, str):
-            raise DevoraStateError(f"Invalid Devora manifest entry: {path}")
+            raise DevoraStateError(f"Invalid installed file entry: {source}")
         relative = _safe_relative(raw_relative)
         if not HASH_RE.fullmatch(digest):
-            raise ValueError(
-                f"Invalid Devora manifest hash for {relative.as_posix()}: {path}"
+            raise DevoraStateError(
+                f"Invalid installed file hash for {relative.as_posix()}: {source}"
             )
-        files[relative.as_posix()] = digest
-    return files
+        result[relative.as_posix()] = digest
+    return result
 
 
-def _is_integration_file(relative: Path, integration: Integration) -> bool:
-    try:
-        relative.relative_to(integration.command_root)
-    except ValueError:
-        return False
-    return True
-
-
-def _prior_files(
-    project_root: Path, integration: Integration
-) -> tuple[dict[str, str], dict[str, str]]:
-    return (
-        _load_manifest(project_root, "core"),
-        _load_manifest(project_root, integration.key),
+def _installed_files(
+    project_root: Path, state: dict[str, Any], owner: str
+) -> dict[str, str]:
+    install_state = state.get("install", {})
+    if not isinstance(install_state, dict):
+        raise DevoraStateError("Invalid install data in .devora/state.json")
+    entry = install_state.get(owner)
+    if entry is None:
+        return {}
+    if not isinstance(entry, dict):
+        raise DevoraStateError(f"Invalid install owner {owner!r} in state.json")
+    return _validate_hashes(
+        entry.get("files"), source=project_root / ".devora" / "state.json"
     )
 
 
-def _core_files(
-    project_root: Path,
-    integration: Integration,
-    artifact_language: str,
-    script_type: str,
-    role: str,
-) -> dict[Path, tuple[bytes, int]]:
-    assets = asset_root()
-    planned: dict[Path, tuple[bytes, int]] = {}
-    for source in sorted((assets / "templates" / "artifacts").glob("*.md")):
-        destination = project_root / ".devora" / "templates" / source.name
-        planned[destination] = (source.read_bytes(), 0o644)
-
-    for source in sorted((assets / "templates" / "roles").glob("*.md")):
-        destination = project_root / ".devora" / "roles" / source.name
-        planned[destination] = (source.read_bytes(), 0o644)
-
-    for folder, mode in (
-        ("python", 0o755),
-        ("bash", 0o755),
-    ):
-        names = (
-            ("common.py", "workflow.py", "context.py")
-            if folder == "python"
-            else ("workflow.sh", "context.sh")
+def _core_files(project_root: Path) -> dict[Path, tuple[bytes, int]]:
+    assets = asset_root() / "templates"
+    planned: dict[Path, tuple[bytes, int]] = {
+        project_root / ".devora" / "project.md": (
+            (assets / "artifacts" / "project.md").read_bytes(),
+            0o644,
         )
-        for name in names:
-            source = assets / "scripts" / folder / name
-            destination = project_root / ".devora" / "scripts" / folder / source.name
-            planned[destination] = (source.read_bytes(), mode)
-
-    init_options = {
-        "version": 4,
-        "integration": integration.key,
-        "role": role,
-        "change_directory": ".devora/changes",
-        "artifact_language": artifact_language,
-        "script_type": script_type,
     }
-    planned[project_root / ".devora" / "init-options.json"] = (
-        (json.dumps(init_options, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-        0o644,
-    )
+    for source in sorted((assets / "context").glob("*.md")):
+        planned[project_root / ".devora" / "context" / source.name] = (
+            source.read_bytes(),
+            0o644,
+        )
     for relative in (
-        Path(".devora/changes/.gitkeep"),
-        Path(".devora/custom/rules/.gitkeep"),
-        Path(".devora/custom/skills/.gitkeep"),
+        Path(".devora/skills/.gitkeep"),
+        Path(".devora/changes/history/.gitkeep"),
     ):
         planned[project_root / relative] = (b"", 0o644)
     return planned
 
 
 def _integration_files(
-    project_root: Path, integration: Integration, script_type: str
+    project_root: Path, integration: Integration
 ) -> dict[Path, tuple[bytes, int]]:
-    assets = asset_root()
+    commands = asset_root() / "templates" / "commands"
     planned: dict[Path, tuple[bytes, int]] = {}
     for command in COMMANDS:
-        source = assets / "templates" / "commands" / f"{command}.md"
-        destination = project_root / integration.command_path(command)
-        planned[destination] = (
-            _render_command(source, integration, script_type).encode("utf-8"),
+        source = commands / f"{command}.md"
+        planned[project_root / integration.command_path(command)] = (
+            _render_command(source, integration).encode("utf-8"),
             0o644,
         )
         metadata_path = integration.metadata_path(command)
@@ -399,23 +316,69 @@ def _integration_files(
     return planned
 
 
+def _find_conflicts(
+    project_root: Path,
+    planned: dict[Path, tuple[bytes, int]],
+    prior: dict[str, str],
+    *,
+    force: bool,
+    protected: set[str],
+) -> tuple[list[Path], list[Path], list[Path]]:
+    conflicts: list[Path] = []
+    unchanged: list[Path] = []
+    preserved: list[Path] = []
+    planned_names = {
+        destination.relative_to(project_root).as_posix() for destination in planned
+    }
+    for raw_relative in prior:
+        if raw_relative not in planned_names:
+            relative = _safe_relative(raw_relative)
+            _ensure_inside(project_root, project_root / relative)
+
+    for destination, (content, _) in planned.items():
+        _ensure_inside(project_root, destination)
+        relative = destination.relative_to(project_root)
+        label = relative.as_posix()
+        if not destination.exists():
+            continue
+        if not destination.is_file():
+            conflicts.append(relative)
+            continue
+        if destination.read_bytes() == content:
+            unchanged.append(relative)
+            continue
+        previous_hash = prior.get(label)
+        if label in protected:
+            preserved.append(relative)
+        elif force:
+            continue
+        elif previous_hash is None:
+            conflicts.append(relative)
+        elif _hash_file(destination) != previous_hash:
+            preserved.append(relative)
+    return sorted(conflicts, key=lambda path: path.as_posix()), unchanged, preserved
+
+
 def _apply_plan(
     project_root: Path,
     planned: dict[Path, tuple[bytes, int]],
     prior: dict[str, str],
     *,
     force: bool,
+    protected: set[str],
 ) -> tuple[list[Path], list[Path], list[Path], list[Path]]:
     conflicts, unchanged, preserved_planned = _find_conflicts(
-        project_root, planned, prior, force=force
+        project_root, planned, prior, force=force, protected=protected
     )
     if conflicts:
         raise InstallConflictError(conflicts)
 
     written: list[Path] = []
+    preserved_names = {path.as_posix() for path in preserved_planned}
+    unchanged_names = {path.as_posix() for path in unchanged}
     for destination, (content, mode) in planned.items():
         relative = destination.relative_to(project_root)
-        if relative in unchanged or relative in preserved_planned:
+        if relative.as_posix() in preserved_names | unchanged_names:
             continue
         _atomic_write(destination, content, mode)
         written.append(relative)
@@ -424,7 +387,7 @@ def _apply_plan(
         destination.relative_to(project_root).as_posix() for destination in planned
     }
     removed: list[Path] = []
-    preserved: list[Path] = list(preserved_planned)
+    preserved = list(preserved_planned)
     for raw_relative, old_hash in prior.items():
         if raw_relative in planned_names:
             continue
@@ -441,112 +404,26 @@ def _apply_plan(
     return written, unchanged, removed, preserved
 
 
-def _find_conflicts(
-    project_root: Path,
-    planned: dict[Path, tuple[bytes, int]],
-    prior: dict[str, str],
-    *,
-    force: bool,
-) -> tuple[list[Path], list[Path], list[Path]]:
-    conflicts: list[Path] = []
-    unchanged: list[Path] = []
-    preserved: list[Path] = []
-    planned_names = {
-        destination.relative_to(project_root).as_posix() for destination in planned
-    }
-    for raw_relative in prior:
-        if raw_relative not in planned_names:
-            relative = _safe_relative(raw_relative)
-            _ensure_inside(project_root, project_root / relative)
-    for destination, (content, _) in planned.items():
-        _ensure_inside(project_root, destination)
-        relative = destination.relative_to(project_root)
-        if not destination.exists():
-            continue
-        if not destination.is_file():
-            conflicts.append(relative)
-            continue
-        if destination.read_bytes() == content:
-            unchanged.append(relative)
-            continue
-        previous_hash = prior.get(relative.as_posix())
-        if force:
-            continue
-        if previous_hash is None:
-            conflicts.append(relative)
-        elif _hash_file(destination) != previous_hash:
-            if relative.as_posix() == ".devora/init-options.json":
-                conflicts.append(relative)
-            else:
-                preserved.append(relative)
-    if conflicts:
-        conflicts = sorted(conflicts, key=lambda path: path.as_posix())
-    return conflicts, unchanged, preserved
-
-
-def _write_manifest(
-    project_root: Path,
-    owner: str,
-    planned: dict[Path, tuple[bytes, int]],
-    *,
-    integration: str | None = None,
-) -> Path:
-    tracked = {
-        destination.relative_to(project_root).as_posix(): _hash_bytes(content)
-        for destination, (content, _) in sorted(
-            planned.items(), key=lambda item: item[0].as_posix()
-        )
-    }
-    return _write_manifest_hashes(
-        project_root,
-        owner,
-        tracked,
-        integration=integration,
-    )
-
-
-def _write_manifest_hashes(
-    project_root: Path,
-    owner: str,
-    tracked: dict[str, str],
-    *,
-    integration: str | None = None,
-) -> Path:
-    manifest = {
-        "schema_version": MANIFEST_SCHEMA_VERSION,
-        "devora_version": __version__,
-        "owner": owner,
-        "integration": integration,
-        "installed_at": datetime.now(UTC).isoformat(),
-        "files": tracked,
-    }
-    path = _manifest_path(project_root, owner)
-    _ensure_inside(project_root, path)
-    _atomic_write(
-        path,
-        (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-    )
-    return path.relative_to(project_root)
+def _is_integration_file(relative: Path, integration: Integration) -> bool:
+    try:
+        relative.relative_to(integration.command_root)
+    except ValueError:
+        return False
+    return True
 
 
 def _remove_integration_files(
-    project_root: Path, integration: Integration
+    project_root: Path, state: dict[str, Any], integration: Integration
 ) -> UninstallResult:
-    tracked = _load_manifest(project_root, integration.key)
-    candidates: list[tuple[Path, str]] = []
-    for raw_relative, digest in tracked.items():
-        relative = _safe_relative(raw_relative)
-        if _is_integration_file(relative, integration):
-            _ensure_inside(project_root, project_root / relative)
-            candidates.append((relative, digest))
-    manifest_path = _manifest_path(project_root, integration.key)
-    if manifest_path.exists():
-        _ensure_inside(project_root, manifest_path)
-
+    tracked = _installed_files(project_root, state, integration.key)
     removed: list[Path] = []
     preserved: list[Path] = []
-    for relative, digest in candidates:
+    for raw_relative, digest in tracked.items():
+        relative = _safe_relative(raw_relative)
+        if not _is_integration_file(relative, integration):
+            continue
         destination = project_root / relative
+        _ensure_inside(project_root, destination)
         if not destination.exists():
             continue
         if destination.is_file() and _hash_file(destination) == digest:
@@ -554,10 +431,9 @@ def _remove_integration_files(
             removed.append(relative)
         else:
             preserved.append(relative)
-
-    if manifest_path.exists():
-        manifest_path.unlink()
-        removed.append(manifest_path.relative_to(project_root))
+    install_state = state.setdefault("install", {})
+    if isinstance(install_state, dict):
+        install_state.pop(integration.key, None)
     return UninstallResult(
         project_root=project_root,
         integration=integration.key,
@@ -566,35 +442,42 @@ def _remove_integration_files(
     )
 
 
+def _tracked_hashes(
+    project_root: Path,
+    planned: dict[Path, tuple[bytes, int]],
+    preserved: set[str],
+) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for destination, (content, _) in sorted(
+        planned.items(), key=lambda item: item[0].as_posix()
+    ):
+        relative = destination.relative_to(project_root).as_posix()
+        if relative in preserved and destination.is_file():
+            continue
+        result[relative] = _hash_bytes(content)
+    return result
+
+
+def _record_install(state: dict[str, Any], owner: str, files: dict[str, str]) -> None:
+    install_state = state.setdefault("install", {})
+    if not isinstance(install_state, dict):
+        raise DevoraStateError("Invalid install data in .devora/state.json")
+    install_state[owner] = {
+        "installed_at": datetime.now(UTC).isoformat(),
+        "files": files,
+    }
+
+
 def uninstall(project_root: Path, integration: Integration) -> UninstallResult:
-    """Remove unmodified files owned by one integration and preserve customizations."""
+    """Remove unmodified files owned by one coding-agent adapter."""
     root = project_root.expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"Project path is not a directory: {root}")
-    _load_manifest(root, "core")
-    result = _remove_integration_files(root, integration)
-
-    options = _load_options(root)
-    if options.get("integration") == integration.key:
-        options["integration"] = None
-        options_path = root / ".devora" / "init-options.json"
-        _ensure_inside(root, options_path)
-        _atomic_write(
-            options_path,
-            (json.dumps(options, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-        )
-        core_manifest_path = _manifest_path(root, "core")
-        if core_manifest_path.is_file():
-            core_value = json.loads(core_manifest_path.read_text(encoding="utf-8"))
-            files = core_value.get("files", {})
-            if ".devora/init-options.json" in files:
-                files[".devora/init-options.json"] = _hash_file(options_path)
-                _atomic_write(
-                    core_manifest_path,
-                    (
-                        json.dumps(core_value, ensure_ascii=False, indent=2) + "\n"
-                    ).encode("utf-8"),
-                )
+    state = load_state(root)
+    result = _remove_integration_files(root, state, integration)
+    if state.get("integration") == integration.key:
+        state["integration"] = None
+    write_state(root, state)
     return result
 
 
@@ -604,97 +487,77 @@ def install(
     *,
     force: bool = False,
     artifact_language: str | None = None,
-    script_type: str | None = None,
-    role: str | None = None,
 ) -> InstallResult:
-    project_root = project_root.expanduser().resolve()
-    project_root.mkdir(parents=True, exist_ok=True)
-    if not project_root.is_dir():
-        raise ValueError(f"Project path is not a directory: {project_root}")
+    """Initialize or upgrade a Devora v2 project."""
+    root = project_root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if not root.is_dir():
+        raise ValueError(f"Project path is not a directory: {root}")
 
-    existing_options = _load_options(project_root)
-    if artifact_language is None:
-        configured_language = existing_options.get("artifact_language", "auto")
-        artifact_language = (
-            configured_language if isinstance(configured_language, str) else "auto"
+    state = load_state(root, required=False)
+    if not state:
+        _reject_pre_v2_project(root)
+        state = new_state(
+            integration=None,
+            artifact_language=artifact_language or "auto",
         )
-    artifact_language = artifact_language or "auto"
-    if artifact_language not in ARTIFACT_LANGUAGES:
+
+    language = artifact_language or state.get("artifact_language", "auto")
+    if not isinstance(language, str) or language not in ARTIFACT_LANGUAGES:
         supported = ", ".join(ARTIFACT_LANGUAGES)
         raise ValueError(
-            f"Unsupported artifact language {artifact_language!r}. Choose one of: {supported}"
+            f"Unsupported artifact language {language!r}. Choose one of: {supported}"
         )
 
-    if script_type is None:
-        configured_script = existing_options.get("script_type", "py")
-        script_type = configured_script if isinstance(configured_script, str) else "py"
-    script_type = script_type or "py"
-    if script_type not in SCRIPT_TYPES:
-        supported = ", ".join(SCRIPT_TYPES)
-        raise ValueError(
-            f"Unsupported script type {script_type!r}. Choose one of: {supported}"
-        )
-
-    if role is None:
-        configured_role = existing_options.get("role", "full-stack")
-        role = configured_role if isinstance(configured_role, str) else "full-stack"
-    role = role or "full-stack"
-    if role not in ROLES:
-        supported = ", ".join(ROLES)
-        raise ValueError(f"Unsupported role {role!r}. Choose one of: {supported}")
-
-    previous_key = existing_options.get("integration")
-    prior_core, prior_integration = _prior_files(project_root, integration)
-    if (
-        not prior_core
-        and isinstance(previous_key, str)
-        and previous_key
-        and previous_key != integration.key
-    ):
-        legacy_core, _ = _prior_files(project_root, get_integration(previous_key))
-        prior_core = legacy_core
-
-    core = _core_files(project_root, integration, artifact_language, script_type, role)
-    integration_plan = _integration_files(project_root, integration, script_type)
-    combined_plan = {**core, **integration_plan}
+    previous_key = state.get("integration")
+    prior_core = _installed_files(root, state, "core")
+    prior_integration = _installed_files(root, state, integration.key)
+    core = _core_files(root)
+    adapter = _integration_files(root, integration)
+    combined = {**core, **adapter}
     combined_prior = {**prior_core, **prior_integration}
+    protected = {
+        path.relative_to(root).as_posix() for path in core if path.name != ".gitkeep"
+    }
     conflicts, _, _ = _find_conflicts(
-        project_root, combined_plan, combined_prior, force=force
+        root,
+        combined,
+        combined_prior,
+        force=force,
+        protected=protected,
     )
     if conflicts:
         raise InstallConflictError(conflicts)
 
     switched_removed: list[Path] = []
     switched_preserved: list[Path] = []
-    if (
-        isinstance(previous_key, str)
-        and previous_key
-        and previous_key != integration.key
-    ):
+    if isinstance(previous_key, str) and previous_key != integration.key:
         previous = get_integration(previous_key)
-        switch_result = _remove_integration_files(project_root, previous)
+        switch_result = _remove_integration_files(root, state, previous)
         switched_removed.extend(switch_result.removed)
         switched_preserved.extend(switch_result.preserved)
 
     written, unchanged, removed, preserved = _apply_plan(
-        project_root, combined_plan, combined_prior, force=force
+        root,
+        combined,
+        combined_prior,
+        force=force,
+        protected=protected,
     )
-
-    core_manifest = _write_manifest(project_root, "core", core)
-    integration_manifest = _write_manifest(
-        project_root,
-        integration.key,
-        integration_plan,
-        integration=integration.key,
+    preserved_names = {path.as_posix() for path in preserved}
+    _record_install(state, "core", _tracked_hashes(root, core, preserved_names))
+    _record_install(
+        state, integration.key, _tracked_hashes(root, adapter, preserved_names)
     )
-    written.extend((core_manifest, integration_manifest))
+    state["integration"] = integration.key
+    state["artifact_language"] = language
+    write_state(root, state)
+    written.append(Path(".devora/state.json"))
 
     return InstallResult(
-        project_root=project_root,
+        project_root=root,
         integration=integration.key,
-        artifact_language=artifact_language,
-        script_type=script_type,
-        role=role,
+        artifact_language=language,
         written=tuple(dict.fromkeys(written)),
         unchanged=tuple(unchanged),
         removed=tuple(dict.fromkeys((*switched_removed, *removed))),

@@ -36,15 +36,15 @@ jobs:
       - name: Check formatting and lint
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
         run: |
-          uvx ruff format --check src tests scripts/python scripts/ci
-          uvx ruff check src tests scripts/python scripts/ci
+          uvx ruff format --check src tests scripts/ci
+          uvx ruff check src tests scripts/ci
 
       - name: Run tests
         run: uv run pytest
 
-      - name: Check shell syntax
-        if: runner.os != 'Windows'
-        run: bash -n scripts/bash/*.sh
+      - name: Run compact pilot smoke
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
+        run: uv run python scripts/ci/pilot_smoke.py
 
   wheel:
     name: Wheel installation smoke test

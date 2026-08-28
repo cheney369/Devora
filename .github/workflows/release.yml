@@ -30,6 +30,11 @@ jobs:
       - name: Smoke-test the built wheel
         run: python scripts/ci/wheel_smoke.py
 
+      - name: Run release pilot smoke
+        run: |
+          python -m pip install --force-reinstall dist/*.whl
+          python scripts/ci/pilot_smoke.py
+
       - name: Verify release tag matches package version
         run: |
           python - <<'PY'

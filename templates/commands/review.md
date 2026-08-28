@@ -1,5 +1,5 @@
 ---
-description: Independently review an implemented Devora change, rerun material validation, assess handoff quality, and prepare an explicit human approval gate.
+description: Independently review an implemented Devora Change, its technical and business risks, evidence, and explicit approval gate.
 ---
 
 # Devora Review
@@ -10,13 +10,10 @@ description: Independently review an implemented Devora change, rerun material v
 $ARGUMENTS
 ```
 
-1. Run `__DEVORA_SCRIPT_CONTEXT__ --json` and load the effective role and rules.
-2. Run `__DEVORA_SCRIPT_WORKFLOW__ setup review --json`. Read `design.md`, `tasks.md`, `summary.md`, `handoff/`, and the real implementation diff/current files.
-3. Review independently: do not trust Build conclusions without evidence. Check behavior against the design, material assumptions, role concerns, regression risk, and task completeness.
-4. Rerun the smallest sufficient set of material validations. Record exact commands or observable checks and results.
-5. Verify the handoff is self-contained, status and revision are accurate, contracts/examples match the implementation, and known limitations are explicit.
-6. Write `review.md` with prioritized findings and evidence. Use `CHANGES_REQUIRED` for actionable defects, `BLOCKED` for a concrete external dependency, or `AWAITING_HUMAN` when technical review passes.
-7. Update `summary.md`. Run `__DEVORA_SCRIPT_WORKFLOW__ complete review --result awaiting_human --json` after technical review passes. Use `--result approved` only after the user explicitly approves the current reviewed change; never infer approval.
-8. Preserve explicit durable user preferences when writable, creating the personal file from `preferences_template` when absent, and keep inferred observations inactive until the user confirms them.
+1. Run `devora status --json`, `devora govern status --json`, `devora govern drift --json`, and `devora change requirement status --json`. Verify that every Governance scope recorded by the active Change is current and complete, captured company policies and exceptions still apply, selected Skills are active, registered sources still match the confirmed baseline, and any `limited` unknowns remain explicit. Then run `devora change setup review --json`. Read `change.md`, optional tasks/evidence/handoff, relevant project context, and the implementation diff or current files.
+2. Review independently. Check requested behavior, scope, regressions, data and permission safety, technical controls, business controls, and consistency with confirmed project decisions.
+3. Rerun the smallest sufficient material validations, run `devora change audit --json`, and inspect automatic, manual, and external evidence. Confirm security results link to the relevant risk, Control, and checked code scope, and that cross-repository contracts identify producer, consumers, version, and confirmed/implemented status. Record prioritized findings in `review.md`; use `CHANGES_REQUIRED` for defects and `BLOCKED` for a concrete external dependency. A blocked required environment is not release-ready.
+4. When scope, active Skills, and every required validation pass, run `devora quality gate --json` and inspect both release-readiness exports. Then run `devora change complete review --result awaiting_human --json`. Run with `--result approved` only after the user explicitly approves the reviewed scope and revision; the gate remains `awaiting_approval` until then.
+5. Feed material Review learning back with `devora govern feedback`, re-govern/revalidate affected scopes or Skills, and resume Review. Record `feedback-status addressed` only with resolution evidence. Advance cross-repository contracts with `contract-status` instead of replacing the original contract. After explicit approval, update the outcome and run `devora change close --result approved --json`. Never infer approval or hide residual risk.
 
-Return findings first, then validation, handoff quality, residual risks, and the exact human decision or change required.
+Return findings first, then validation, technical and business residual risk, and the exact decision or change required.

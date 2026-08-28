@@ -1,0 +1,19 @@
+{
+  "name": "devora-react-pilot-fixture",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "vitest",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "react": "19.0.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "1.0.0",
+    "@percy/playwright": "1.0.0",
+    "@playwright/test": "1.0.0",
+    "@storybook/react": "1.0.0",
+    "semgrep": "1.0.0",
+    "vitest": "1.0.0"
+  }
+}

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from devora_cli.governance import (
+    complete_governance,
+    conclude_finding,
+    record_finding,
+    start_governance,
+)
 from devora_cli.installer import (
     _quote_yaml,
     _render_command,
@@ -17,42 +20,51 @@ from devora_cli.installer import (
     uninstall,
 )
 from devora_cli.integrations import get_integration
+from devora_cli.project import (
+    ProjectStateError,
+    close_change,
+    complete_stage,
+    ensure_artifacts,
+    load_state,
+    payload,
+    setup_stage,
+    start_change,
+)
 
 
-def run(*args: str | Path, cwd: Path, env: dict[str, str] | None = None) -> dict:
-    completed = subprocess.run(
-        [str(arg) for arg in args],
-        cwd=cwd,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return json.loads(completed.stdout)
+def test_fresh_install_creates_only_the_v2_project_layout(tmp_path: Path) -> None:
+    result = install(tmp_path, get_integration("codex"), artifact_language="zh-CN")
 
+    assert result.artifact_language == "zh-CN"
+    expected_context = {
+        "architecture.md",
+        "decisions.md",
+        "engineering.md",
+        "product.md",
+        "risks.md",
+        "rules.md",
+    }
+    assert (tmp_path / ".devora/project.md").is_file()
+    assert {
+        path.name for path in (tmp_path / ".devora/context").iterdir()
+    } == expected_context
+    assert (tmp_path / ".devora/skills/.gitkeep").is_file()
+    assert (tmp_path / ".devora/changes/history/.gitkeep").is_file()
+    assert (tmp_path / ".devora/state.json").is_file()
+    for removed_name in (
+        "custom",
+        "roles",
+        "scripts",
+        "templates",
+        "integrations",
+        "init-options.json",
+    ):
+        assert not (tmp_path / ".devora" / removed_name).exists()
 
-def test_codex_install_creates_v1_skills_and_role(tmp_path: Path) -> None:
-    result = install(tmp_path, get_integration("codex"), role="frontend")
-
-    assert result.role == "frontend"
-    assert (tmp_path / ".agents/skills/devora/SKILL.md").is_file()
-    assert (tmp_path / ".agents/skills/devora-design/SKILL.md").is_file()
-    assert (tmp_path / ".agents/skills/devora-build/SKILL.md").is_file()
-    assert (tmp_path / ".agents/skills/devora-review/SKILL.md").is_file()
-    assert not (tmp_path / ".agents/skills/devora-specify").exists()
-    assert (tmp_path / ".devora/roles/frontend.md").is_file()
-    assert (tmp_path / ".devora/custom/rules/.gitkeep").is_file()
-    options = json.loads(
-        (tmp_path / ".devora/init-options.json").read_text(encoding="utf-8")
-    )
-    assert options["version"] == 4
-    assert options["role"] == "frontend"
-    assert options["change_directory"] == ".devora/changes"
-
-    skill = (tmp_path / ".agents/skills/devora/SKILL.md").read_text(encoding="utf-8")
-    assert 'name: "devora"' in skill
-    assert "$devora-design" in skill
-    assert "__DEVORA_" not in skill
+    state = load_state(tmp_path)
+    assert state["integration"] == "codex"
+    assert state["active_change"] is None
+    assert set(state["install"]) == {"core", "codex"}
 
 
 @pytest.mark.parametrize(
@@ -65,228 +77,257 @@ def test_codex_install_creates_v1_skills_and_role(tmp_path: Path) -> None:
         ("generic", ".devora/commands/devora.md"),
     ],
 )
-def test_all_integrations_install_four_commands(
+def test_all_integrations_install_four_global_cli_adapters(
     tmp_path: Path, integration_key: str, root_command: str
 ) -> None:
     root = tmp_path / integration_key
     integration = get_integration(integration_key)
-    install(root, integration, role="backend")
+    install(root, integration)
 
     assert (root / root_command).is_file()
-    for command in ("design", "build", "review"):
+    for command in ("run", "design", "build", "review"):
         content = (root / integration.command_path(command)).read_text(encoding="utf-8")
         assert "__DEVORA_" not in content
+        assert "devora status" in content or "devora change" in content
+        assert ".devora/scripts" not in content
 
 
-def test_invocation_styles_include_root_command() -> None:
-    assert get_integration("codex").invocation("run") == "$devora"
-    assert get_integration("claude").invocation("run") == "/devora"
-    assert get_integration("generic").invocation("run") == "/devora"
-    assert get_integration("generic").invocation("design") == "/devora.design"
-
-
-def test_workflow_creates_readable_change_and_advances_stages(tmp_path: Path) -> None:
-    install(tmp_path, get_integration("generic"), role="backend")
-    script = tmp_path / ".devora/scripts/python/workflow.py"
-
-    assert run(sys.executable, script, "status", "--json", cwd=tmp_path) == {
-        "next_stage": "design"
-    }
-    created = run(
-        sys.executable,
-        script,
-        "setup",
-        "design",
-        "--short-name",
-        "order-cancel",
-        "--json",
-        cwd=tmp_path,
-    )
-    change = tmp_path / ".devora/changes/order-cancel"
-    assert created["role"] == "backend"
-    assert change.is_dir()
-    assert {item.name for item in change.iterdir()} == {
-        "design.md",
-        "tasks.md",
-        "summary.md",
-    }
-
-    completed = run(
-        sys.executable, script, "complete", "design", "--json", cwd=tmp_path
-    )
-    assert completed["next_stage"] == "build"
-    build = run(sys.executable, script, "setup", "build", "--json", cwd=tmp_path)
-    assert Path(build["HANDOFF_DIR"]).is_dir()
-    assert (change / "handoff/manifest.json").is_file()
-    run(sys.executable, script, "complete", "build", "--json", cwd=tmp_path)
-    review = run(sys.executable, script, "setup", "review", "--json", cwd=tmp_path)
-    assert Path(review["REVIEW_FILE"]).is_file()
-    awaiting = run(
-        sys.executable,
-        script,
-        "complete",
-        "review",
-        "--result",
-        "awaiting_human",
-        "--json",
-        cwd=tmp_path,
-    )
-    assert awaiting["next_stage"] == "review"
-    approved = run(
-        sys.executable,
-        script,
-        "complete",
-        "review",
-        "--result",
-        "approved",
-        "--json",
-        cwd=tmp_path,
-    )
-    assert approved["next_stage"] == "complete"
-    next_change = run(
-        sys.executable,
-        script,
-        "setup",
-        "design",
-        "--short-name",
-        "refund-order",
-        "--json",
-        cwd=tmp_path,
-    )
-    assert Path(next_change["CHANGE_DIR"]).name == "refund-order"
-    assert change.is_dir()
-
-
-def test_workflow_rejects_invalid_names_and_out_of_order_stages(tmp_path: Path) -> None:
-    install(tmp_path, get_integration("generic"))
-    script = tmp_path / ".devora/scripts/python/workflow.py"
-    invalid = subprocess.run(
-        [sys.executable, script, "setup", "design", "--short-name", "Bad Name"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert invalid.returncode == 1
-    assert "lowercase kebab-case" in invalid.stderr
-
-    run(
-        sys.executable,
-        script,
-        "setup",
-        "design",
-        "--short-name",
-        "safe-change",
-        "--json",
-        cwd=tmp_path,
-    )
-    blocked = subprocess.run(
-        [sys.executable, script, "setup", "build"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert blocked.returncode == 1
-    assert "Design must be complete" in blocked.stderr
-
-
-def test_context_resolves_flat_rules_preferences_and_namespaced_skills(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "project"
-    home = tmp_path / "home"
-    install(root, get_integration("generic"), role="full-stack")
-    project_rule = root / ".devora/custom/rules/project.md"
-    project_rule.write_text("# Project\n", encoding="utf-8")
-    project_skill = root / ".devora/custom/skills/release/SKILL.md"
-    project_skill.parent.mkdir(parents=True)
-    project_skill.write_text(
-        "---\nname: release\ndescription: Release safely.\n---\n", encoding="utf-8"
-    )
-    personal = home / ".config/devora/personal"
-    (personal / "rules").mkdir(parents=True)
-    (personal / "preferences.md").write_text("# Preferences\n", encoding="utf-8")
-    (personal / "rules/style.md").write_text("# Style\n", encoding="utf-8")
-    company = home / ".config/devora/company/rules"
-    company.mkdir(parents=True)
-    (company / "security.md").write_text("# Security\n", encoding="utf-8")
-
-    env = {**os.environ, "HOME": str(home)}
-    payload = run(
-        sys.executable,
-        root / ".devora/scripts/python/context.py",
-        "--json",
-        cwd=root,
-        env=env,
-    )
-    assert payload["role"] == "full-stack"
-    assert payload["stage_commands"]["design"] == str(
-        root / ".devora/commands/devora.design.md"
-    )
-    assert payload["precedence"] == ["core", "company", "project", "personal"]
-    assert payload["company_rules"] == [str(company / "security.md")]
-    assert payload["project_rules"] == [str(project_rule)]
-    assert payload["personal_preferences"] == str(personal / "preferences.md")
-    assert payload["preferences_template"] == str(
-        root / ".devora/templates/preferences.md"
-    )
-    assert payload["personal_rules"] == [str(personal / "rules/style.md")]
-    assert payload["skills"] == [
-        {"name": "project:release", "path": str(project_skill)}
-    ]
-
-
-@pytest.mark.skipif(os.name == "nt", reason="Bash wrapper test")
-def test_bash_backend_wraps_python_workflow(tmp_path: Path) -> None:
-    install(tmp_path, get_integration("generic"), script_type="sh")
-    payload = run(
-        tmp_path / ".devora/scripts/bash/workflow.sh",
-        "setup",
-        "design",
-        "--short-name",
-        "bash-flow",
-        "--json",
-        cwd=tmp_path,
-    )
-    assert Path(payload["CHANGE_DIR"]).name == "bash-flow"
-
-
-def test_rerun_is_idempotent_and_modified_files_are_preserved(tmp_path: Path) -> None:
+def test_project_context_is_never_overwritten(tmp_path: Path) -> None:
     integration = get_integration("codex")
     install(tmp_path, integration)
-    result = install(tmp_path, integration)
+    product = tmp_path / ".devora/context/product.md"
+    product.write_text("# Confirmed product knowledge\n", encoding="utf-8")
+
+    normal = install(tmp_path, integration)
+    forced = install(tmp_path, integration, force=True)
+
+    assert product.relative_to(tmp_path) in normal.preserved
+    assert product.read_text(encoding="utf-8") == "# Confirmed product knowledge\n"
+    assert product.relative_to(tmp_path) in forced.preserved
+
+
+def test_minimal_change_creates_only_change_record(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+
+    value = start_change(tmp_path, "refund-order")
+    change = Path(value["CHANGE_DIR"])
+
+    assert {item.name for item in change.iterdir()} == {"change.md"}
+    assert value["next_action"] == "develop_or_close"
+    assert start_change(tmp_path, "refund-order")["CHANGE_DIR"] == str(change)
+    with pytest.raises(ProjectStateError, match="already active"):
+        start_change(tmp_path, "another-request")
+
+
+def test_complex_project_change_is_grouped_by_module_and_history(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("generic"))
+
+    value = start_change(tmp_path, "refund-control", module="payments")
+    change = Path(value["CHANGE_DIR"])
+    assert change == tmp_path / ".devora/changes/payments/refund-control"
+    assert value["active_change"]["module"] == "payments"
+    assert "**Module**: payments" in (change / "change.md").read_text(encoding="utf-8")
+    assert start_change(tmp_path, "refund-control", module="payments")[
+        "CHANGE_DIR"
+    ] == str(change)
+
+    closed = close_change(tmp_path, "completed")["closed_change"]
+    assert closed["module"] == "payments"
+    assert closed["record"].startswith(".devora/changes/history/payments/")
+    assert (tmp_path / closed["record"]).is_file()
+    assert not (tmp_path / ".devora/changes/payments").exists()
+
+
+def test_change_can_require_completed_local_governance_scope(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    start_governance(tmp_path, "payments")
+    with pytest.raises(ProjectStateError, match="not ready for development"):
+        start_change(
+            tmp_path,
+            "refund-control",
+            module="payments",
+            governance_scopes=["payments"],
+        )
+
+    record_finding(
+        tmp_path,
+        "payments",
+        "refund-ownership",
+        category="knowledge",
+        statement="The payments module owns refunds.",
+        evidence=["src/payments/refund.py"],
+        confidence="observed",
+        target="architecture",
+    )
+    conclude_finding(
+        tmp_path,
+        "payments",
+        "refund-ownership",
+        outcome="fact",
+        conclusion="The payments module owns refund execution.",
+    )
+    complete_governance(tmp_path, "payments")
+
+    value = start_change(
+        tmp_path,
+        "refund-control",
+        module="payments",
+        governance_scopes=["payments"],
+    )
+    assert value["active_change"]["governance_scopes"] == {"payments": "ready"}
+    assert "**Governance scopes**: payments (ready)" in Path(
+        value["CHANGE_FILE"]
+    ).read_text(encoding="utf-8")
+
+    start_governance(tmp_path, "payments")
+    blocked = payload(tmp_path, load_state(tmp_path))
+    assert blocked["governance_blockers"] == ["payments"]
+    assert blocked["next_action"] == "govern"
+    with pytest.raises(ProjectStateError, match="not ready for development"):
+        close_change(tmp_path, "completed")
+    complete_governance(tmp_path, "payments")
+    assert close_change(tmp_path, "completed")["active_change"] is None
+
+
+def test_change_module_must_be_a_safe_slug(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    with pytest.raises(ProjectStateError, match="module must be lowercase"):
+        start_change(tmp_path, "safe-change", module="Payment API")
+    with pytest.raises(ProjectStateError, match="cannot be history"):
+        start_change(tmp_path, "safe-change", module="history")
+
+
+def test_optional_change_artifacts_are_created_on_demand(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    value = start_change(tmp_path, "risky-payment")
+    change = Path(value["CHANGE_DIR"])
+
+    ensure_artifacts(tmp_path, {"tasks", "evidence"})
+    assert (change / "tasks.md").is_file()
+    assert (change / "evidence").is_dir()
+    assert not (change / "review.md").exists()
+    assert not (change / "handoff").exists()
+
+
+def test_tracked_change_enforces_order_and_explicit_approval(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    start_change(tmp_path, "payment-control")
+
+    with pytest.raises(ProjectStateError, match="Design must be complete"):
+        setup_stage(tmp_path, "build")
+    setup_stage(tmp_path, "design")
+    complete_stage(tmp_path, "design")
+    build = setup_stage(tmp_path, "build")
+    assert Path(build["TASKS_FILE"]).is_file()
+    complete_stage(tmp_path, "build")
+    review = setup_stage(tmp_path, "review")
+    assert Path(review["REVIEW_FILE"]).is_file()
+    complete_stage(tmp_path, "review", result="awaiting_human")
+    with pytest.raises(ProjectStateError, match="explicit Review approval"):
+        close_change(tmp_path, "approved")
+
+    # Review can be resumed after an awaiting-human result, but approval is explicit.
+    setup_stage(tmp_path, "review")
+    complete_stage(tmp_path, "review", result="approved")
+    closed = close_change(tmp_path, "approved")
+    assert closed["active_change"] is None
+    record = tmp_path / closed["closed_change"]["record"]
+    assert record.is_file()
+    assert 'result: "approved"' in record.read_text(encoding="utf-8")
+
+
+def test_quick_change_compacts_history_and_preserves_details(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    value = start_change(tmp_path, "small-fix")
+    change = Path(value["CHANGE_DIR"])
+    ensure_artifacts(tmp_path, {"evidence"})
+    (change / "evidence/result.txt").write_text("passed\n", encoding="utf-8")
+
+    value = close_change(tmp_path, "completed")
+
+    entry = value["closed_change"]
+    assert not change.exists()
+    assert (tmp_path / entry["record"]).is_file()
+    assert (tmp_path / entry["details"] / "evidence/result.txt").is_file()
+    assert load_state(tmp_path)["active_change"] is None
+
+
+def test_invalid_names_and_symlinked_change_content_are_rejected(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("generic"))
+    with pytest.raises(ProjectStateError, match="lowercase kebab-case"):
+        start_change(tmp_path, "Bad Name")
+    with pytest.raises(ProjectStateError, match="reserved"):
+        start_change(tmp_path, "history")
+
+    value = start_change(tmp_path, "safe-change")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    link = Path(value["CHANGE_DIR"]) / "link"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ProjectStateError, match="symlinked Change content"):
+        close_change(tmp_path, "completed")
+
+
+def test_rerun_switch_and_uninstall_preserve_modified_adapters(
+    tmp_path: Path,
+) -> None:
+    codex = get_integration("codex")
+    install(tmp_path, codex)
+    result = install(tmp_path, codex)
     assert result.unchanged
 
-    skill = tmp_path / integration.command_path("design")
-    skill.write_text("customized\n", encoding="utf-8")
-    result = install(tmp_path, integration)
-    assert skill.relative_to(tmp_path) in result.preserved
-    assert skill.read_text(encoding="utf-8") == "customized\n"
-    install(tmp_path, integration, force=True)
-    assert "customized" not in skill.read_text(encoding="utf-8")
-
-
-def test_switching_and_uninstalling_integrations(tmp_path: Path) -> None:
-    install(tmp_path, get_integration("codex"), role="frontend")
+    design = tmp_path / codex.command_path("design")
+    design.write_text("customized\n", encoding="utf-8")
     result = install(tmp_path, get_integration("cursor"))
-    assert result.role == "frontend"
-    assert not (tmp_path / ".agents/skills/devora/SKILL.md").exists()
+    assert design.relative_to(tmp_path) in result.preserved
+    assert design.is_file()
     assert (tmp_path / ".cursor/commands/devora.md").is_file()
 
     removed = uninstall(tmp_path, get_integration("cursor"))
     assert removed.removed
     assert not (tmp_path / ".cursor/commands/devora.md").exists()
+    assert load_state(tmp_path)["integration"] is None
 
 
-def test_manifest_rejects_unsafe_paths(tmp_path: Path) -> None:
+def test_install_state_rejects_unsafe_paths_and_hashes(tmp_path: Path) -> None:
     install(tmp_path, get_integration("generic"))
-    path = tmp_path / ".devora/integrations/core.manifest.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["files"]["../outside"] = "0" * 64
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(ValueError, match="Unsafe manifest path"):
+    path = tmp_path / ".devora/state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["install"]["core"]["files"]["../outside"] = "0" * 64
+    path.write_text(json.dumps(state), encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsafe installation path"):
         install(tmp_path, get_integration("generic"))
+
+
+def test_change_state_cannot_redirect_deletion_outside_changes(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    start_change(tmp_path, "safe-change")
+    path = tmp_path / ".devora/state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["active_change"]["path"] = "src"
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(ProjectStateError, match="invalid active Change identity"):
+        load_state(tmp_path)
+
+
+def test_change_state_rejects_unsafe_authorized_paths(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    start_change(tmp_path, "safe-change", allowed_paths=["src"])
+    path = tmp_path / ".devora/state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["active_change"]["allowed_paths"] = ["../outside"]
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(ProjectStateError, match="invalid active Change identity"):
+        load_state(tmp_path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows symlink privileges")
@@ -307,22 +348,31 @@ def test_frontmatter_and_yaml_rendering_are_robust(tmp_path: Path) -> None:
     metadata, body = _strip_frontmatter(
         source.read_text(encoding="utf-8"), source=source
     )
-    rendered = _render_command(source, get_integration("opencode"), "py")
+    rendered = _render_command(source, get_integration("opencode"))
     assert metadata["description"] == "left --- right 中文"
     assert body == "Body $ARGUMENTS\n"
     assert 'description: "left --- right 中文"' in rendered
     assert json.loads(_quote_yaml('line 1\n"line 2"\t')) == 'line 1\n"line 2"\t'
 
 
-def test_manifest_tracks_v1_core_files(tmp_path: Path) -> None:
-    install(tmp_path, get_integration("claude"))
-    core = json.loads(
-        (tmp_path / ".devora/integrations/core.manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    assert core["owner"] == "core"
-    assert ".devora/templates/design.md" in core["files"]
-    assert ".devora/scripts/python/workflow.py" in core["files"]
-    assert ".devora/roles/backend.md" in core["files"]
-    assert hashlib.sha256(b"").hexdigest() == core["files"][".devora/changes/.gitkeep"]
+@pytest.mark.parametrize(
+    "marker",
+    [
+        ".devora/init-options.json",
+        ".devora/change.json",
+        ".devora/integrations/old.manifest.json",
+        ".devora/custom/rules.md",
+        ".devora/roles/backend.md",
+        ".devora/scripts/run.py",
+        ".devora/templates/change.md",
+    ],
+)
+def test_pre_v2_projects_require_a_clean_initialization(
+    tmp_path: Path, marker: str
+) -> None:
+    path = tmp_path / marker
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="automatic migration is not supported"):
+        install(tmp_path, get_integration("codex"))

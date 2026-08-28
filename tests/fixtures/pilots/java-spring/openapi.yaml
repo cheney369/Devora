@@ -1,0 +1,10 @@
+openapi: 3.0.3
+info:
+  title: Devora Java pilot fixture
+  version: 1.0.0
+paths:
+  /owners:
+    get:
+      responses:
+        "200":
+          description: Owners returned

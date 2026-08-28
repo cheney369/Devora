@@ -1,0 +1,7 @@
+[project]
+name = "devora-python-pilot-fixture"
+version = "1.0.0"
+dependencies = ["fastapi", "sqlalchemy", "alembic"]
+
+[project.optional-dependencies]
+test = ["pytest", "pip-audit", "semgrep"]

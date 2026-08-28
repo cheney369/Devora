@@ -8,17 +8,21 @@
 
 [Severity, evidence, affected behavior, and required action. State None when clean.]
 
-## Requirement and Design Coverage
+## Scope and Behavior Coverage
 
-[Whether the implementation matches `design.md` and material assumptions remain valid.]
+[Whether the implementation matches `change.md`, confirmed decisions, and material assumptions.]
 
 ## Validation
 
-[Independent commands/checks and results.]
+[Independent automatic, manual, and external checks; providers, reports, blocked environments, and `devora quality gate` decision.]
+
+## Risk and Control Coverage
+
+[Technical and business risk controls, regression exposure, and residual risk.]
 
 ## Handoff Quality
 
-[Whether a consumer can act independently from the handoff package.]
+[When a handoff exists, whether a consumer can act independently from it; otherwise N/A.]
 
 ## Human Decision
 

@@ -1,4 +1,4 @@
-"""Project-aware, role-driven workflows for coding agents."""
+"""Project governance and lightweight workflows for coding agents."""
 
 from .version import __version__
 

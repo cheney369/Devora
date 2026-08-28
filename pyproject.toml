@@ -1,7 +1,7 @@
 [project]
 name = "devora-cli"
-version = "1.0.0"
-description = "Project-aware, role-driven development workflows for coding agents."
+version = "2.0.0rc4"
+description = "Project governance and lightweight development workflows for coding agents."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -17,7 +17,7 @@ keywords = [
     "workflow",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
@@ -45,6 +45,7 @@ devora = "devora_cli.cli:app"
 
 [project.optional-dependencies]
 test = [
+    "jsonschema>=4.25.0",
     "pytest>=8.0.0",
 ]
 
@@ -57,8 +58,6 @@ packages = ["src/devora_cli"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "templates" = "devora_cli/core_pack/templates"
-"scripts/python" = "devora_cli/core_pack/scripts/python"
-"scripts/bash" = "devora_cli/core_pack/scripts/bash"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

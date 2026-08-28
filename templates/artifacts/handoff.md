@@ -1,7 +1,7 @@
 # Handoff: [CHANGE NAME]
 
 **Handoff ID**: [stable cross-repository ID]
-**Producer Role**: [frontend | backend | full-stack]
+**Producer / Source**: [repository, module, or team]
 **Status**: [PROPOSED | CONFIRMED | IMPLEMENTED]
 **Revision**: 1
 
@@ -11,7 +11,7 @@
 
 ## Consumer Contract
 
-[API, UI expectations, fields, errors, states, auth, mocks, examples, or N/A. Link files under `contracts/`.]
+[API, UI expectations, fields, errors, states, auth, mocks, examples, or N/A. Add supporting files only when needed.]
 
 ## How to Integrate or Verify
 
