@@ -79,7 +79,9 @@ def test_cli_starts_a_module_scoped_change(tmp_path: Path) -> None:
     assert started.exit_code == 0
     payload = json.loads(started.stdout)
     assert payload["active_change"]["module"] == "payments"
-    assert payload["CHANGE_DIR"].endswith(".devora/changes/payments/refund-control")
+    assert Path(payload["CHANGE_DIR"]).relative_to(tmp_path) == (
+        Path(".devora/changes/payments/refund-control")
+    )
 
 
 def test_cli_selects_a_standard_change_profile(tmp_path: Path) -> None:
