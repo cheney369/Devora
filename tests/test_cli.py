@@ -13,7 +13,7 @@ runner = CliRunner()
 def test_version() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "devora 2.0.0rc5"
+    assert result.stdout.strip() == "devora 2.0.0"
 
 
 def test_init_creates_v2_state_and_has_no_role_option(tmp_path: Path) -> None:

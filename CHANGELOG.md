@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0
+
+- Promote the fully validated RC5 code to the Devora 2.0 general release without additional functional changes.
+- Establish the production workflow around durable project Governance, reusable project Skills, controlled Changes, multi-source requirement clarification, risk-driven quality gates, Review/Handoff, and continuous feedback.
+- Support safe upgrades from the public RC4 schema with automatic migration, backup, revisioned concurrency, and explicit recovery.
+- Validate the release with 125 CLI regression tests, compact Java/Python/React fixtures, a real Spring Petclinic REST + Angular multi-repository cycle, Python 3.11–3.14 cross-platform CI, clean wheel/sdist installation, and a zero-known-vulnerability runtime dependency audit.
+
 ## 2.0.0rc5
 
 - Advance the project state contract to schema version 6 with automatic schema-5 migration, a pre-migration backup, and revisioned optimistic concurrency.
