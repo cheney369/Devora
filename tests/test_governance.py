@@ -140,6 +140,7 @@ def test_read_only_scan_inventories_structure_and_surfaces_risk_hints(
     (tmp_path / "services/payments").mkdir(parents=True)
     (tmp_path / "db/migrations").mkdir(parents=True)
     (tmp_path / ".git").mkdir()
+    (tmp_path / ".angular/cache/vite/deps").mkdir(parents=True)
     (tmp_path / "node_modules/pkg").mkdir(parents=True)
     (tmp_path / "package.json").write_text(
         '{"scripts":{"test":"vitest","build":"tsc"}}\n', encoding="utf-8"
@@ -150,6 +151,9 @@ def test_read_only_scan_inventories_structure_and_surfaces_risk_hints(
         "alter table orders add column refunded int;\n", encoding="utf-8"
     )
     (tmp_path / ".git/ignored.py").write_text("ignored = True\n", encoding="utf-8")
+    (tmp_path / ".angular/cache/vite/deps/package.json").write_text(
+        '{"name":"generated-cache"}\n', encoding="utf-8"
+    )
     (tmp_path / "node_modules/pkg/index.js").write_text(
         "module.exports = {};\n", encoding="utf-8"
     )

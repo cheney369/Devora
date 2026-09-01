@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0rc5
+
+- Advance the project state contract to schema version 6 with automatic schema-5 migration, a pre-migration backup, and revisioned optimistic concurrency.
+- Serialize state updates with a cross-platform project lock, reject stale writers, fsync atomic replacements, and retain the previous valid state before every update.
+- Add `devora state restore` for explicit recovery from an invalid current state while preserving the failed bytes for diagnosis.
+- Treat a confirmed contract source as intentionally mutable only after Build starts, and retain strict drift blocking before Build; implemented contracts support audited stage recovery.
+- Exclude generated Angular, Gradle, and mypy caches from project scans.
+- Expand CI to Python 3.11–3.14 on Ubuntu plus Python 3.11/3.14 on macOS and Windows, and update official GitHub Actions to their Node 24-compatible major versions.
+- Smoke-test both wheels and source distributions in clean environments and add a strict locked runtime dependency audit.
+- Complete a real Spring Petclinic REST + Angular multi-repository pilot using a PRD, current UI screenshot, and OpenAPI source through clarification, contract, implementation, native tests, browser/accessibility evidence, Review, Handoff, feedback, Governance refresh, and Skill revalidation.
+
 ## 2.0.0rc4
 
 - Add explicit `implementation`, `validation-only`, and `governance-only` Change profiles with read-only mutation enforcement and profile-specific validation policy.

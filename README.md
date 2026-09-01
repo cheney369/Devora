@@ -159,7 +159,7 @@ devora change requirement confirm \
   --actor product-owner --json
 ```
 
-Local files and directories are fingerprinted automatically. Remote material can retain an observed revision and SHA-256 snapshot digest. Pending, inaccessible without an explicitly accepted limitation, materially unresolved, or locally drifted sources block Design completion, Build entry, and release. Updating a confirmed material source invalidates dependent stages and validation evidence so the Agent must reconcile and reconfirm the requirement.
+Local files and directories are fingerprinted automatically. Remote material can retain an observed revision and SHA-256 snapshot digest. Pending, inaccessible without an explicitly accepted limitation, materially unresolved, or locally drifted sources block Design completion, Build entry, and release. Updating a confirmed material source invalidates dependent stages and validation evidence so the Agent must reconcile and reconfirm the requirement. A versioned contract source is the bounded exception: once its producer and consumers confirm it and Build starts, Devora recognizes its authorized implementation change instead of deadlocking the Change; drift before Build remains blocking.
 
 ## Quality control
 

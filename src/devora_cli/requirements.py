@@ -307,7 +307,12 @@ def valid_requirement_state(value: object) -> bool:
     )
 
 
-def requirement_blockers(root: Path, requirements: dict[str, Any]) -> list[str]:
+def requirement_blockers(
+    root: Path,
+    requirements: dict[str, Any],
+    *,
+    allowed_drift_locations: set[str] | None = None,
+) -> list[str]:
     sources = requirements["sources"]
     clarifications = requirements["clarifications"]
     baseline = requirements["baseline"]
@@ -341,7 +346,9 @@ def requirement_blockers(root: Path, requirements: dict[str, Any]) -> list[str]:
             except (OSError, RequirementError):
                 blockers.append(f"source-unreadable:{source_id}")
             else:
-                if source.get("digest") != current_digest:
+                if source.get("digest") != current_digest and source[
+                    "location"
+                ] not in (allowed_drift_locations or set()):
                     blockers.append(f"source-drift:{source_id}")
     blockers.extend(
         f"clarification:{clarification_id}"
@@ -561,8 +568,17 @@ def confirm_requirement_baseline(
     requirements["updated_at"] = timestamp
 
 
-def requirement_overview(root: Path, requirements: dict[str, Any]) -> dict[str, Any]:
-    blockers = requirement_blockers(root, requirements)
+def requirement_overview(
+    root: Path,
+    requirements: dict[str, Any],
+    *,
+    allowed_drift_locations: set[str] | None = None,
+) -> dict[str, Any]:
+    blockers = requirement_blockers(
+        root,
+        requirements,
+        allowed_drift_locations=allowed_drift_locations,
+    )
     return {
         "status": requirements["baseline"]["status"],
         "source_count": len(requirements["sources"]),

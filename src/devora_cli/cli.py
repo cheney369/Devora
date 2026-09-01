@@ -82,6 +82,7 @@ from .project import (
     refresh_change_policies,
     release_readiness,
     resolve_change_requirement,
+    restore_previous_state,
     scan_quality,
     setup_stage,
     start_change,
@@ -133,6 +134,10 @@ quality_app = typer.Typer(
     help="Discover project test capabilities and inspect release readiness.",
     no_args_is_help=True,
 )
+state_app = typer.Typer(
+    help="Recover protected Devora project state.",
+    no_args_is_help=True,
+)
 app.add_typer(integration_app, name="integration")
 app.add_typer(change_app, name="change")
 change_app.add_typer(change_source_app, name="source")
@@ -140,6 +145,7 @@ change_app.add_typer(change_requirement_app, name="requirement")
 app.add_typer(skill_app, name="skill")
 app.add_typer(govern_app, name="govern")
 app.add_typer(quality_app, name="quality")
+app.add_typer(state_app, name="state")
 
 
 def _version_callback(value: bool) -> None:
@@ -266,6 +272,32 @@ def project_status(
     except (ValueError, OSError) as exc:
         _fail(exc)
     _print_payload(value, json_output=json_output)
+
+
+@state_app.command("restore")
+def state_restore(
+    directory: Annotated[
+        Path,
+        typer.Argument(
+            help="Project directory whose invalid state should be restored."
+        ),
+    ] = Path("."),
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print machine-readable JSON.")
+    ] = False,
+) -> None:
+    """Restore the previous valid state; refuses to replace a valid current state."""
+    try:
+        value = restore_previous_state(directory)
+    except (ValueError, OSError) as exc:
+        _fail(exc)
+    if json_output:
+        typer.echo(json.dumps(value, ensure_ascii=False, indent=2))
+        return
+    console.print(
+        "Restored Devora state from the previous backup at revision "
+        f"[cyan]{value['state_revision']}[/cyan]."
+    )
 
 
 @app.command("doctor")

@@ -37,12 +37,13 @@ M0-M6 的 v2 Release Candidate 闭环已经落地：
 - 已完成事故/Review 反馈回流、重复澄清抑制以及全局覆盖/陈旧度视图。
 - 已完成 Change 内的多源需求归一化，支持文本、文件/目录、URL、UI 图片/设计稿、工单和 API 资料的来源登记、版本/摘要/摘要指纹、冲突澄清、统一需求与验收基线；不增加新的模式或项目目录；
 - 已完成本地需求来源漂移、不可访问来源限制确认，以及未确认需求对 Design、Build 和发布的门禁；确认后的重要来源变化会使相关阶段与验证证据失效。
+- 已完成版本化契约源的 Build 边界：Build 前漂移继续阻断，生产端与消费端确认并进入 Build 后允许授权的契约实现变化，避免状态机死锁。
 - 已完成 `implementation`、`validation-only`、`governance-only` 三种 Change profile；两个只读 profile 不允许业务文件漂移，治理 profile 不生成实施型验证。
 - 已拆分 Build 执行完成与发布质量通过；失败验证可以进入 Review 形成 `changes_required`/`blocked`，但不能被批准。
 - 已把依赖漏洞审计纳入 security、dependency 及已发现依赖能力的 L3/L4 必需门禁，并增加有证据的 `not_applicable` 语义。
 - 已隔离 `.devora` 证据源码扩展，并将 Java/Spring、Python/FastAPI、React/全栈三个精简项目固化为发布前 pilot smoke。
 
-因此当前实现基线为 M6 + RC 硬化（v2 `2.0.0rc4`，state schema 5）。已增加只读项目诊断、三种 Change profile、真实试点回归、策略/例外/契约/反馈完整生命周期，以及不新增目录的多源需求归一化。在线资料读取、Skill 搜索、语义判断及具体测试/安全工具执行仍由连接的 Agent 使用可用工具完成，Devora CLI 负责来源和版本记录、冲突/基线状态、能力发现、策略组合、门禁和证据。下一轮真实多仓库业务项目及 PRD + UI 图 + API 文档全链路验证暂不在本阶段执行，待前三项稳定后再讨论。
+因此当前实现基线为 M6 + GA 候选硬化（v2 `2.0.0rc5`，state schema 6）。已增加只读项目诊断、三种 Change profile、状态迁移/备份/恢复与并发保护、策略/例外/契约/反馈完整生命周期，以及不新增目录的多源需求归一化。真实 Spring Petclinic REST + Angular 双仓库试点已用 PRD、UI 图和 API 文档完成“治理澄清 → Skill → Change → 开发测试 → Review/Handoff → 反馈回灌”闭环。在线资料读取、Skill 搜索、语义判断及具体测试/安全工具执行仍由连接的 Agent 使用可用工具完成，Devora CLI 负责来源和版本记录、冲突/基线状态、能力发现、策略组合、门禁和证据。
 
 ## 2. 产品判断
 
@@ -835,7 +836,7 @@ Alpha 阶段不自行实现渗透测试引擎，优先集成成熟工具并管�
 
 ### M6.2：多源需求归一化
 
-**状态：已完成（v2 `2.0.0rc4`）**
+**状态：已完成（v2 `2.0.0rc5`）**
 
 #### 目标
 

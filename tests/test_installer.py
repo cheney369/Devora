@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
 
+import devora_cli.project as project_module
 from devora_cli.governance import (
     complete_governance,
     conclude_finding,
@@ -21,14 +23,18 @@ from devora_cli.installer import (
 )
 from devora_cli.integrations import get_integration
 from devora_cli.project import (
+    PROJECT_SCHEMA_VERSION,
+    ProjectStateConflictError,
     ProjectStateError,
     close_change,
     complete_stage,
     ensure_artifacts,
     load_state,
     payload,
+    restore_previous_state,
     setup_stage,
     start_change,
+    write_state,
 )
 
 
@@ -65,6 +71,99 @@ def test_fresh_install_creates_only_the_v2_project_layout(tmp_path: Path) -> Non
     assert state["integration"] == "codex"
     assert state["active_change"] is None
     assert set(state["install"]) == {"core", "codex"}
+    assert state["state_revision"] == 1
+
+
+def test_rc4_schema_is_backed_up_and_migrated_on_first_load(tmp_path: Path) -> None:
+    install(tmp_path, get_integration("generic"))
+    state_path = tmp_path / ".devora/state.json"
+    legacy = json.loads(state_path.read_text(encoding="utf-8"))
+    legacy["schema_version"] = 5
+    legacy.pop("state_revision")
+    legacy_content = (json.dumps(legacy, ensure_ascii=False, indent=2) + "\n").encode()
+    state_path.write_bytes(legacy_content)
+
+    migrated = load_state(tmp_path)
+
+    assert migrated["schema_version"] == PROJECT_SCHEMA_VERSION
+    assert migrated["state_revision"] == 1
+    assert json.loads(state_path.read_text(encoding="utf-8")) == migrated
+    backup = tmp_path / ".devora/backups/state.previous.json"
+    assert backup.read_bytes() == legacy_content
+
+
+def test_stale_state_update_is_rejected_and_previous_revision_is_backed_up(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("generic"))
+    first = load_state(tmp_path)
+    stale = load_state(tmp_path)
+    first["artifact_language"] = "en"
+
+    write_state(tmp_path, first)
+
+    assert first["state_revision"] == 2
+    previous = json.loads(
+        (tmp_path / ".devora/backups/state.previous.json").read_text(encoding="utf-8")
+    )
+    assert previous["state_revision"] == 1
+    stale["artifact_language"] = "zh-CN"
+    with pytest.raises(ProjectStateConflictError, match="reload the project"):
+        write_state(tmp_path, stale)
+    persisted = load_state(tmp_path)
+    assert persisted["artifact_language"] == "en"
+    assert persisted["state_revision"] == 2
+
+
+def test_state_file_lock_rejects_a_competing_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(tmp_path, get_integration("generic"))
+    locked = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with project_module._state_lock(tmp_path):
+            locked.set()
+            release.wait(timeout=5)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    assert locked.wait(timeout=2)
+    monkeypatch.setattr(project_module, "STATE_LOCK_TIMEOUT_SECONDS", 0.1)
+    state = load_state(tmp_path)
+    state["artifact_language"] = "en"
+    try:
+        with pytest.raises(ProjectStateError, match="timed out waiting"):
+            write_state(tmp_path, state)
+    finally:
+        release.set()
+        holder.join(timeout=2)
+    assert not holder.is_alive()
+
+    write_state(tmp_path, state)
+    assert load_state(tmp_path)["artifact_language"] == "en"
+
+
+def test_invalid_state_can_be_restored_from_the_previous_valid_revision(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("generic"))
+    state = load_state(tmp_path)
+    state["artifact_language"] = "en"
+    write_state(tmp_path, state)
+    state_path = tmp_path / ".devora/state.json"
+    state_path.write_text("{broken", encoding="utf-8")
+
+    result = restore_previous_state(tmp_path)
+
+    assert result["recovered"] is True
+    restored = load_state(tmp_path)
+    assert restored["artifact_language"] == "auto"
+    assert restored["state_revision"] == 3
+    assert list((tmp_path / ".devora/backups").glob("state.failed-*.json"))
+    with pytest.raises(ProjectStateError, match="recovery is not required"):
+        restore_previous_state(tmp_path)
 
 
 @pytest.mark.parametrize(

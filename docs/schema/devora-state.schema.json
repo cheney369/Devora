@@ -5,6 +5,7 @@
   "type": "object",
   "required": [
     "schema_version",
+    "state_revision",
     "devora_version",
     "integration",
     "artifact_language",
@@ -19,7 +20,8 @@
     "updated_at"
   ],
   "properties": {
-    "schema_version": { "const": 5 },
+    "schema_version": { "const": 6 },
+    "state_revision": { "type": "integer", "minimum": 1 },
     "devora_version": { "type": "string" },
     "integration": { "type": ["string", "null"] },
     "artifact_language": { "enum": ["auto", "en", "zh-CN"] },

@@ -13,7 +13,7 @@ runner = CliRunner()
 def test_version() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "devora 2.0.0rc4"
+    assert result.stdout.strip() == "devora 2.0.0rc5"
 
 
 def test_init_creates_v2_state_and_has_no_role_option(tmp_path: Path) -> None:
@@ -36,6 +36,20 @@ def test_init_creates_v2_state_and_has_no_role_option(tmp_path: Path) -> None:
 
     rejected = runner.invoke(app, ["init", str(tmp_path), "--role", "frontend"])
     assert rejected.exit_code == 2
+
+
+def test_cli_restores_an_invalid_state_from_the_previous_backup(tmp_path: Path) -> None:
+    assert runner.invoke(app, ["init", str(tmp_path)]).exit_code == 0
+    assert (
+        runner.invoke(app, ["init", str(tmp_path), "--language", "en"]).exit_code == 0
+    )
+    (tmp_path / ".devora/state.json").write_text("{broken", encoding="utf-8")
+
+    restored = runner.invoke(app, ["state", "restore", str(tmp_path), "--json"])
+
+    assert restored.exit_code == 0
+    assert json.loads(restored.stdout)["recovered"] is True
+    assert runner.invoke(app, ["status", str(tmp_path), "--json"]).exit_code == 0
 
 
 def test_status_and_quick_change_lifecycle_return_json(tmp_path: Path) -> None:

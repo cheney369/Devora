@@ -5,6 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from devora_cli.continuity import (
+    record_contract,
+    register_repository,
+    set_contract_status,
+)
 from devora_cli.installer import install
 from devora_cli.integrations import get_integration
 from devora_cli.project import (
@@ -137,6 +142,112 @@ def test_local_source_drift_blocks_build_until_source_is_read_and_reconfirmed(
     setup_stage(tmp_path, "design")
     complete_stage(tmp_path, "design")
     assert setup_stage(tmp_path, "build")["active_change"]["stage"] == "build"
+
+
+def test_confirmed_contract_source_may_change_after_build_starts(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("codex"))
+    api = tmp_path / "backend/openapi.yml"
+    api.parent.mkdir(parents=True)
+    api.write_text("telephone: 1-20\n", encoding="utf-8")
+    register_repository(tmp_path, "backend", location="backend", role="producer")
+    register_repository(tmp_path, "frontend", location="frontend", role="consumer")
+    start_change(
+        tmp_path,
+        "align-contract",
+        module="owner-contact",
+        allowed_paths=["backend/openapi.yml"],
+        change_types=["api", "cross-repository"],
+    )
+    record_requirement_source(
+        tmp_path,
+        "owner-api",
+        kind="api",
+        location="backend/openapi.yml",
+        status="read",
+        summary="The current API allows 1 to 20 digits.",
+    )
+    confirm_change_requirements(
+        tmp_path,
+        summary="Telephone must contain exactly 10 digits.",
+        acceptance_criteria=["The producer and consumer enforce 10 digits."],
+        actor="product-owner",
+    )
+    record_contract(
+        tmp_path,
+        "owner-api",
+        producer="backend",
+        consumers=["frontend"],
+        kind="api",
+        version="v2",
+        source="backend/openapi.yml",
+    )
+    set_contract_status(
+        tmp_path,
+        "owner-api",
+        status="confirmed",
+        evidence="Producer and consumer approved the 10-digit contract.",
+        actor="reviewer",
+    )
+    setup_stage(tmp_path, "design")
+    complete_stage(tmp_path, "design")
+    setup_stage(tmp_path, "build")
+
+    api.write_text("telephone: exactly-10\n", encoding="utf-8")
+
+    assert change_requirement_status(tmp_path)["ready"] is True
+
+
+def test_contract_source_drift_still_blocks_before_build_starts(
+    tmp_path: Path,
+) -> None:
+    install(tmp_path, get_integration("codex"))
+    api = tmp_path / "openapi.yml"
+    api.write_text("telephone: 1-20\n", encoding="utf-8")
+    register_repository(tmp_path, "backend", location="backend", role="producer")
+    register_repository(tmp_path, "frontend", location="frontend", role="consumer")
+    start_change(
+        tmp_path,
+        "align-contract",
+        change_types=["api", "cross-repository"],
+    )
+    record_requirement_source(
+        tmp_path,
+        "owner-api",
+        kind="api",
+        location="openapi.yml",
+        status="read",
+        summary="The current API allows 1 to 20 digits.",
+    )
+    confirm_change_requirements(
+        tmp_path,
+        summary="Telephone must contain exactly 10 digits.",
+        acceptance_criteria=["The API enforces 10 digits."],
+        actor="product-owner",
+    )
+    record_contract(
+        tmp_path,
+        "owner-api",
+        producer="backend",
+        consumers=["frontend"],
+        kind="api",
+        version="v2",
+        source="openapi.yml",
+    )
+    set_contract_status(
+        tmp_path,
+        "owner-api",
+        status="confirmed",
+        evidence="Contract reviewed.",
+        actor="reviewer",
+    )
+    setup_stage(tmp_path, "design")
+    complete_stage(tmp_path, "design")
+
+    api.write_text("telephone: exactly-10\n", encoding="utf-8")
+
+    assert "source-drift:owner-api" in change_requirement_status(tmp_path)["blockers"]
 
 
 def test_unavailable_source_requires_an_explicit_accepted_limitation(

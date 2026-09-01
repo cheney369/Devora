@@ -1,7 +1,8 @@
-"""Install the built wheel in a clean environment and run a v2 workflow smoke test."""
+"""Install a built distribution and run a clean v2 workflow smoke test."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -24,15 +25,32 @@ def run(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--artifact",
+        choices=("wheel", "sdist"),
+        default="wheel",
+        help="Built distribution to install and exercise.",
+    )
+    options = parser.parse_args()
     repository = Path(__file__).resolve().parents[2]
     project = tomllib.loads((repository / "pyproject.toml").read_text(encoding="utf-8"))
     package_version = project["project"]["version"]
     expected_version = f"devora {package_version}"
-    wheels = sorted((repository / "dist").glob(f"devora_cli-{package_version}-*.whl"))
-    if len(wheels) != 1:
-        raise SystemExit(f"Expected exactly one wheel in dist/, found {len(wheels)}")
+    pattern = (
+        f"devora_cli-{package_version}-*.whl"
+        if options.artifact == "wheel"
+        else f"devora_cli-{package_version}.tar.gz"
+    )
+    artifacts = sorted((repository / "dist").glob(pattern))
+    if len(artifacts) != 1:
+        raise SystemExit(
+            f"Expected exactly one {options.artifact} in dist/, found {len(artifacts)}"
+        )
 
-    with tempfile.TemporaryDirectory(prefix="devora-wheel-smoke-") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix=f"devora-{options.artifact}-smoke-"
+    ) as temporary:
         root = Path(temporary)
         environment = root / "clean environment"
         venv.EnvBuilder(with_pip=True).create(environment)
@@ -43,7 +61,14 @@ def main() -> int:
             python = environment / "bin" / "python"
             devora = environment / "bin" / "devora"
 
-        run(python, "-m", "pip", "install", "--disable-pip-version-check", wheels[0])
+        run(
+            python,
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            artifacts[0],
+        )
         version = run(devora, "--version").stdout.strip()
         if version != expected_version:
             raise SystemExit(f"Unexpected installed version: {version}")

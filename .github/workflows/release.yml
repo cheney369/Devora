@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -27,8 +27,10 @@ jobs:
           python -m build
           python -m twine check dist/*
 
-      - name: Smoke-test the built wheel
-        run: python scripts/ci/wheel_smoke.py
+      - name: Smoke-test the built distributions
+        run: |
+          python scripts/ci/wheel_smoke.py --artifact wheel
+          python scripts/ci/wheel_smoke.py --artifact sdist
 
       - name: Run release pilot smoke
         run: |
@@ -50,7 +52,7 @@ jobs:
           PY
 
       - name: Upload distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: python-package-distributions
           path: dist/
@@ -67,7 +69,7 @@ jobs:
 
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: python-package-distributions
           path: dist/

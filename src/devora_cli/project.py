@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,7 +54,10 @@ from .requirements import (
 )
 from .version import __version__
 
-PROJECT_SCHEMA_VERSION = 5
+PROJECT_SCHEMA_VERSION = 6
+MINIMUM_MIGRATABLE_SCHEMA_VERSION = 5
+STATE_LOCK_TIMEOUT_SECONDS = 10.0
+STATE_BACKUP_RELATIVE_PATH = Path(".devora/backups/state.previous.json")
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 RESERVED_CHANGE_NAMES = {"history"}
 STAGES = ("design", "build", "review")
@@ -60,6 +68,10 @@ ARTIFACTS = {"tasks", "review", "evidence", "handoff"}
 
 class ProjectStateError(ValueError):
     """Invalid or unsafe Devora project state."""
+
+
+class ProjectStateConflictError(ProjectStateError):
+    """The project state changed after the caller loaded it."""
 
 
 def now() -> str:
@@ -94,10 +106,102 @@ def _atomic_write(path: Path, content: bytes, mode: int = 0o644) -> None:
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
         temporary.chmod(mode)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _state_lock(root: Path) -> Iterator[None]:
+    """Serialize state migrations and updates with an OS-released file lock."""
+    lock_path = root / ".devora" / "state.lock"
+    _ensure_safe_project_path(root, lock_path, label="Devora state lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            deadline = time.monotonic() + STATE_LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise ProjectStateError(
+                            "timed out waiting for another Devora state update"
+                        ) from exc
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            return
+
+        import fcntl
+
+        deadline = time.monotonic() + STATE_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise ProjectStateError(
+                        "timed out waiting for another Devora state update"
+                    ) from exc
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _decode_state(content: bytes, path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(content.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ProjectStateError(f"invalid Devora project state: {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ProjectStateError(f"invalid Devora project state structure: {path}")
+    return value
+
+
+def _encoded_state(state: dict[str, Any]) -> bytes:
+    return (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _backup_state(root: Path, content: bytes) -> Path:
+    backup = root / STATE_BACKUP_RELATIVE_PATH
+    _ensure_safe_project_path(root, backup, label="Devora state backup")
+    _atomic_write(backup, content)
+    return backup
+
+
+def _migrate_state_value(value: dict[str, Any], *, path: Path) -> dict[str, Any]:
+    version = value.get("schema_version")
+    if version == PROJECT_SCHEMA_VERSION:
+        return value
+    if version != MINIMUM_MIGRATABLE_SCHEMA_VERSION:
+        raise ProjectStateError(
+            f"unsupported Devora project schema {version!r}: {path}; "
+            f"automatic migration supports schema {MINIMUM_MIGRATABLE_SCHEMA_VERSION}"
+        )
+    migrated = deepcopy(value)
+    migrated["schema_version"] = PROJECT_SCHEMA_VERSION
+    migrated["state_revision"] = 1
+    migrated["devora_version"] = __version__
+    migrated["updated_at"] = now()
+    return migrated
 
 
 def _relative_path(root: Path, raw_path: object, *, label: str) -> Path:
@@ -119,6 +223,7 @@ def new_state(*, integration: str | None, artifact_language: str) -> dict[str, A
     timestamp = now()
     return {
         "schema_version": PROJECT_SCHEMA_VERSION,
+        "state_revision": 0,
         "devora_version": __version__,
         "integration": integration,
         "artifact_language": artifact_language,
@@ -134,26 +239,14 @@ def new_state(*, integration: str | None, artifact_language: str) -> dict[str, A
     }
 
 
-def load_state(root: Path, *, required: bool = True) -> dict[str, Any]:
-    root = root.expanduser().resolve()
-    path = state_path(root)
-    _ensure_safe_project_path(root, path, label="Devora state path")
-    if not path.is_file():
-        if required:
-            raise ProjectStateError(
-                f"Devora v2 is not initialized at {root}; run devora init first"
-            )
-        return {}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ProjectStateError(f"invalid Devora project state: {path}: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ProjectStateError(f"invalid Devora project state structure: {path}")
+def _validate_state(root: Path, path: Path, value: dict[str, Any]) -> None:
     if value.get("schema_version") != PROJECT_SCHEMA_VERSION:
         raise ProjectStateError(
             f"unsupported Devora project schema {value.get('schema_version')!r}: {path}"
         )
+    revision = value.get("state_revision")
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+        raise ProjectStateError(f"invalid state_revision in {path}")
     active = value.get("active_change")
     if active is not None and not isinstance(active, dict):
         raise ProjectStateError(f"invalid active_change in {path}")
@@ -189,6 +282,38 @@ def load_state(root: Path, *, required: bool = True) -> dict[str, Any]:
         continuity(value)
     except ValueError as exc:
         raise ProjectStateError(str(exc)) from exc
+
+
+def load_state(root: Path, *, required: bool = True) -> dict[str, Any]:
+    root = root.expanduser().resolve()
+    path = state_path(root)
+    _ensure_safe_project_path(root, path, label="Devora state path")
+    if not path.is_file():
+        if required:
+            raise ProjectStateError(
+                f"Devora v2 is not initialized at {root}; run devora init first"
+            )
+        return {}
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise ProjectStateError(f"invalid Devora project state: {path}: {exc}") from exc
+    value = _decode_state(content, path)
+    if value.get("schema_version") != PROJECT_SCHEMA_VERSION:
+        with _state_lock(root):
+            try:
+                content = path.read_bytes()
+            except OSError as exc:
+                raise ProjectStateError(
+                    f"invalid Devora project state: {path}: {exc}"
+                ) from exc
+            current = _decode_state(content, path)
+            value = _migrate_state_value(current, path=path)
+            _validate_state(root, path, value)
+            if current.get("schema_version") != PROJECT_SCHEMA_VERSION:
+                _backup_state(root, content)
+                _atomic_write(path, _encoded_state(value))
+    _validate_state(root, path, value)
     return value
 
 
@@ -196,13 +321,110 @@ def write_state(root: Path, state: dict[str, Any]) -> None:
     root = root.expanduser().resolve()
     path = state_path(root)
     _ensure_safe_project_path(root, path, label="Devora state path")
-    state["schema_version"] = PROJECT_SCHEMA_VERSION
-    state["devora_version"] = __version__
-    state["updated_at"] = now()
-    _atomic_write(
-        path,
-        (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-    )
+    expected_revision = state.get("state_revision", 0)
+    if (
+        not isinstance(expected_revision, int)
+        or isinstance(expected_revision, bool)
+        or expected_revision < 0
+    ):
+        raise ProjectStateError("invalid in-memory Devora state revision")
+    with _state_lock(root):
+        current_content: bytes | None = None
+        current_revision = 0
+        if path.exists():
+            try:
+                current_content = path.read_bytes()
+            except OSError as exc:
+                raise ProjectStateError(
+                    f"cannot read current Devora project state: {path}: {exc}"
+                ) from exc
+            current = _decode_state(current_content, path)
+            if current.get("schema_version") != PROJECT_SCHEMA_VERSION:
+                raise ProjectStateError(
+                    "Devora state requires migration; reload the project before updating it"
+                )
+            current_revision = current.get("state_revision")
+            if (
+                not isinstance(current_revision, int)
+                or isinstance(current_revision, bool)
+                or current_revision < 1
+            ):
+                raise ProjectStateError(f"invalid state_revision in {path}")
+        if expected_revision != current_revision:
+            raise ProjectStateConflictError(
+                "Devora project state changed after it was loaded; "
+                "reload the project and retry the operation"
+            )
+        candidate = deepcopy(state)
+        candidate["schema_version"] = PROJECT_SCHEMA_VERSION
+        candidate["state_revision"] = current_revision + 1
+        candidate["devora_version"] = __version__
+        candidate["updated_at"] = now()
+        _validate_state(root, path, candidate)
+        if current_content is not None:
+            _backup_state(root, current_content)
+        _atomic_write(path, _encoded_state(candidate))
+        state["schema_version"] = candidate["schema_version"]
+        state["state_revision"] = candidate["state_revision"]
+        state["devora_version"] = candidate["devora_version"]
+        state["updated_at"] = candidate["updated_at"]
+
+
+def restore_previous_state(root: Path) -> dict[str, Any]:
+    """Restore the last valid state backup when the primary state is unreadable."""
+    root = root.expanduser().resolve()
+    path = state_path(root)
+    backup = root / STATE_BACKUP_RELATIVE_PATH
+    _ensure_safe_project_path(root, path, label="Devora state path")
+    _ensure_safe_project_path(root, backup, label="Devora state backup")
+    with _state_lock(root):
+        if not backup.is_file():
+            raise ProjectStateError(f"no Devora state backup is available: {backup}")
+        try:
+            backup_content = backup.read_bytes()
+        except OSError as exc:
+            raise ProjectStateError(f"cannot read Devora state backup: {exc}") from exc
+        backup_value = _decode_state(backup_content, backup)
+        restored = _migrate_state_value(backup_value, path=backup)
+        _validate_state(root, backup, restored)
+
+        current_content: bytes | None = None
+        if path.exists():
+            try:
+                current_content = path.read_bytes()
+                current = _decode_state(current_content, path)
+                current = _migrate_state_value(current, path=path)
+                _validate_state(root, path, current)
+            except ProjectStateError:
+                pass
+            else:
+                raise ProjectStateError(
+                    "current Devora state is valid; recovery is not required"
+                )
+
+        if current_content is not None:
+            digest = hashlib.sha256(current_content).hexdigest()[:12]
+            failed = root / ".devora" / "backups" / f"state.failed-{digest}.json"
+            _ensure_safe_project_path(root, failed, label="Failed Devora state backup")
+            if not failed.exists():
+                _atomic_write(failed, current_content)
+        restored = deepcopy(restored)
+        # The unreadable primary was normally one revision after this backup.
+        # Skip both values so an in-memory pre-failure writer cannot pass the
+        # optimistic concurrency check after recovery (ABA protection).
+        restored["state_revision"] = restored["state_revision"] + 2
+        restored["devora_version"] = __version__
+        restored["updated_at"] = now()
+        _validate_state(root, path, restored)
+        _atomic_write(path, _encoded_state(restored))
+        return {
+            "project_root": str(root),
+            "state_path": str(path),
+            "backup_path": str(backup),
+            "schema_version": restored["schema_version"],
+            "state_revision": restored["state_revision"],
+            "recovered": True,
+        }
 
 
 def find_project_root(start: Path | None = None) -> Path:
@@ -287,6 +509,40 @@ def _write_template_if_missing(
     _atomic_write(path, content.encode("utf-8"))
 
 
+def _allowed_requirement_drift_locations(
+    state: dict[str, Any], active: dict[str, Any]
+) -> set[str]:
+    """Return contract sources whose Build-stage changes are intentional."""
+    stages = active.get("stages")
+    build_started = isinstance(stages, dict) and stages.get("build") in {
+        "in_progress",
+        "complete",
+    }
+    contracts = continuity(state)["contracts"]
+    allowed: set[str] = set()
+    for contract_id in active.get("contracts", []):
+        contract = contracts.get(contract_id)
+        if not isinstance(contract, dict):
+            continue
+        status = contract.get("status")
+        source = contract.get("source")
+        if isinstance(source, str) and (
+            status == "implemented" or (status == "confirmed" and build_started)
+        ):
+            allowed.add(source)
+    return allowed
+
+
+def _change_requirement_overview(
+    root: Path, state: dict[str, Any], active: dict[str, Any]
+) -> dict[str, Any]:
+    return requirement_overview(
+        root,
+        active["requirements"],
+        allowed_drift_locations=_allowed_requirement_drift_locations(state, active),
+    )
+
+
 def payload(root: Path, state: dict[str, Any]) -> dict[str, Any]:
     active = state.get("active_change")
     result: dict[str, Any] = {
@@ -304,7 +560,7 @@ def payload(root: Path, state: dict[str, Any]) -> dict[str, Any]:
     capability_blockers = _capability_blockers(root, active)
     organization_blockers = policy_blockers(state, active)
     repository_blockers = contract_blockers(state, active)
-    requirements = requirement_overview(root, active["requirements"])
+    requirements = _change_requirement_overview(root, state, active)
     quality = validation_summary(active.get("validation_matrix"))
     scope_audit = active.get("scope_audit")
     if governance_blockers:
@@ -1205,7 +1461,7 @@ def change_requirement_status(root: Path) -> dict[str, Any]:
     active = state.get("active_change")
     if not isinstance(active, dict):
         raise ProjectStateError("no active Change")
-    return requirement_overview(root, active["requirements"])
+    return _change_requirement_overview(root, state, active)
 
 
 def expand_change(
@@ -1547,7 +1803,7 @@ def _write_quality_evidence(
         "skills": active["skills"],
         "allowed_paths": active["allowed_paths"],
         "excluded_paths": active["excluded_paths"],
-        "requirements": requirement_overview(root, active["requirements"]),
+        "requirements": _change_requirement_overview(root, state, active),
         "baseline_snapshot": active["baseline"]["snapshot"],
         "scope_audit": active.get("scope_audit"),
         "summary": validation_summary(active["validation_matrix"]),
@@ -1833,7 +2089,7 @@ def _release_gate_summary(
     capability_blockers = _capability_blockers(root, active)
     organization_blockers = policy_blockers(state, active)
     repository_blockers = contract_blockers(state, active)
-    requirements = requirement_overview(root, active["requirements"])
+    requirements = _change_requirement_overview(root, state, active)
     requirement_issues = requirements["blockers"]
     scope = active.get("scope_audit")
     scope_status = scope.get("status") if isinstance(scope, dict) else "pending"
@@ -2044,7 +2300,11 @@ def _assert_change_controls(
             "Change repository contracts are not confirmed: "
             + ", ".join(repository_blockers)
         )
-    requirement_issues = requirement_blockers(root, active["requirements"])
+    requirement_issues = requirement_blockers(
+        root,
+        active["requirements"],
+        allowed_drift_locations=_allowed_requirement_drift_locations(state, active),
+    )
     if requirement_issues:
         raise ProjectStateError(
             "Change requirements are not confirmed: " + ", ".join(requirement_issues)
@@ -2085,7 +2345,11 @@ def setup_stage(root: Path, stage: str) -> dict[str, Any]:
     if stage == "build":
         if stages.get("design") != "complete":
             raise ProjectStateError("Design must be complete before Build")
-        requirement_issues = requirement_blockers(root, active["requirements"])
+        requirement_issues = requirement_blockers(
+            root,
+            active["requirements"],
+            allowed_drift_locations=_allowed_requirement_drift_locations(state, active),
+        )
         if requirement_issues:
             raise ProjectStateError(
                 "Requirements must be confirmed before Build: "
@@ -2133,7 +2397,13 @@ def complete_stage(
         stages[stage] = normalized
     else:
         if stage == "design":
-            requirement_issues = requirement_blockers(root, active["requirements"])
+            requirement_issues = requirement_blockers(
+                root,
+                active["requirements"],
+                allowed_drift_locations=_allowed_requirement_drift_locations(
+                    state, active
+                ),
+            )
             if requirement_issues:
                 raise ProjectStateError(
                     "Requirements must be confirmed before completing Design: "
